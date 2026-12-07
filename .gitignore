@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+backend/node_modules/
+
+# Backend build & env
+backend/dist/
+backend/.env
+
+# Android build artifacts
+android/app/build/
+android/build/
+android/.gradle/
+android/app/.cxx/
+android/local.properties
+*.apk
+*.aab
+
+# iOS
+ios/Pods/
+ios/build/
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+*.log
+*.bak

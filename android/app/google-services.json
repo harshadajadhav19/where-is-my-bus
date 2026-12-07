@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "434768542091",
+    "project_id": "where-is-my-bus-512516",
+    "storage_bucket": "where-is-my-bus-512516.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:434768542091:android:9eccb9a23ae83c89f0d78e",
+        "android_client_info": {
+          "package_name": "com.where_is_my_bus_mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDiKzd6hc_V92MjxwzJ3AqAj8pb7Ozwimk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
