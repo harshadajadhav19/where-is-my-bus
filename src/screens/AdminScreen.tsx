@@ -2572,12 +2572,17 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onLogout }) => {
       {/* Create Driver / Coordinator / Admin Modal */}
       {createUserOpen && (
         <View style={styles.modalOverlay}>
-          <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
+          <ScrollView
+            style={{ width: '100%' }}
+            contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
+            keyboardShouldPersistTaps="handled"
+          >
             <View style={styles.modalCard}>
               <Text style={styles.modalTitle}>Create Official Account</Text>
               <Text style={styles.modalSub}>
                 Only Admin can create Driver, Coordinator, or Admin accounts.
               </Text>
+              <Text style={styles.modalFieldLabel}>Select Role *</Text>
               <View style={styles.chipRow}>
                 {(['DRIVER', 'COORDINATOR', 'ADMIN'] as const).map(r => (
                   <TouchableOpacity
@@ -2591,51 +2596,72 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onLogout }) => {
                   </TouchableOpacity>
                 ))}
               </View>
+
+              <Text style={styles.modalFieldLabel}>Full Name *</Text>
               <TextInput
-                style={styles.searchInput}
-                placeholder="Full Name"
+                style={[styles.searchInput, { color: '#1A1A1A', backgroundColor: '#FFFFFF' }]}
+                placeholder="Enter full name"
+                placeholderTextColor="#888888"
                 value={newUserName}
                 onChangeText={setNewUserName}
               />
+
+              <Text style={styles.modalFieldLabel}>Email Address *</Text>
               <TextInput
-                style={styles.searchInput}
-                placeholder="Email (e.g. driver@sgi.edu.in)"
+                style={[styles.searchInput, { color: '#1A1A1A', backgroundColor: '#FFFFFF' }]}
+                placeholder="e.g. driver@sgi.edu.in"
+                placeholderTextColor="#888888"
                 keyboardType="email-address"
                 autoCapitalize="none"
                 value={newUserEmail}
                 onChangeText={setNewUserEmail}
               />
+
+              <Text style={styles.modalFieldLabel}>Mobile Number (10 Digits) *</Text>
               <TextInput
-                style={styles.searchInput}
-                placeholder="10-Digit Mobile Number"
+                style={[styles.searchInput, { color: '#1A1A1A', backgroundColor: '#FFFFFF' }]}
+                placeholder="Enter 10-digit mobile number"
+                placeholderTextColor="#888888"
                 keyboardType="numeric"
                 maxLength={10}
                 value={newUserPhone}
                 onChangeText={setNewUserPhone}
               />
+
+              <Text style={styles.modalFieldLabel}>Password (Max 6 Characters) *</Text>
               <TextInput
-                style={styles.searchInput}
-                placeholder="Password (max 6 chars)"
+                style={[styles.searchInput, { color: '#1A1A1A', backgroundColor: '#FFFFFF' }]}
+                placeholder="Enter password (max 6 chars)"
+                placeholderTextColor="#888888"
                 secureTextEntry
                 maxLength={6}
                 value={newUserPassword}
                 onChangeText={setNewUserPassword}
               />
+
               {newUserRole === 'DRIVER' && (
-                <TextInput
-                  style={styles.searchInput}
-                  placeholder="Driving License Number (optional)"
-                  value={newUserLicense}
-                  onChangeText={setNewUserLicense}
-                />
+                <>
+                  <Text style={styles.modalFieldLabel}>Driving License Number (Optional)</Text>
+                  <TextInput
+                    style={[styles.searchInput, { color: '#1A1A1A', backgroundColor: '#FFFFFF' }]}
+                    placeholder="e.g. MH-09-2020-001234"
+                    placeholderTextColor="#888888"
+                    value={newUserLicense}
+                    onChangeText={setNewUserLicense}
+                  />
+                </>
               )}
               {newUserRole === 'COORDINATOR' && (
-                <TextInput
-                  style={styles.searchInput}
-                  placeholder="Department (optional)"
-                  value={newUserDept}
-                  onChangeText={setNewUserDept}
-                />
+                <>
+                  <Text style={styles.modalFieldLabel}>Department (Optional)</Text>
+                  <TextInput
+                    style={[styles.searchInput, { color: '#1A1A1A', backgroundColor: '#FFFFFF' }]}
+                    placeholder="e.g. Transport Operations"
+                    placeholderTextColor="#888888"
+                    value={newUserDept}
+                    onChangeText={setNewUserDept}
+                  />
+                </>
               )}
               {newUserRole !== 'ADMIN' && (
                 <Dropdown
@@ -2866,6 +2892,7 @@ const styles = StyleSheet.create({
   },
   modalTitle: { fontSize: 16, fontWeight: '800', color: COLORS.primary, marginBottom: 6 },
   modalSub: { fontSize: 11, color: COLORS.textMuted, marginBottom: 10 },
+  modalFieldLabel: { fontSize: 11, fontWeight: '700', color: COLORS.text, marginBottom: 4, marginTop: 4 },
   modalInput: {
     borderWidth: 1,
     borderColor: COLORS.border,
