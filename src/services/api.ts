@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import { User, UserRole } from '../types';
 
 // Cloud (Render / Railway) URL — deploy kelyavar ithe taka, e.g. 'https://my-bus-api.onrender.com'
-const CLOUD_SERVER_URL = '';
+const CLOUD_SERVER_URL = 'https://where-is-my-bus-hdk2.onrender.com';
 
 // Real phone vapraycha asel tar laptop cha IPv4 ithe tak, jase '192.168.1.5'
 // Kinva app chya Login screen varun 'Server IP' button madhun pan set karu shakto.
@@ -116,7 +116,7 @@ class ApiService {
 
     for (const baseUrl of candidates) {
       try {
-        const timeoutMs = baseUrl.startsWith('https://') ? 15000 : 6000;
+        const timeoutMs = baseUrl.startsWith('https://') ? 60000 : 6000;
         res = await this.fetchWithTimeout(`${baseUrl}${endpoint}`, { ...options, headers }, timeoutMs);
         // Remember host that responded
         this.activeRoot = baseUrl.replace(/\/api$/, '');
@@ -195,7 +195,7 @@ class ApiService {
     let res: Response | null = null;
     for (const baseUrl of this.getCandidateBaseUrls()) {
       try {
-        const timeoutMs = baseUrl.startsWith('https://') ? 20000 : 10000;
+        const timeoutMs = baseUrl.startsWith('https://') ? 60000 : 10000;
         res = await this.fetchWithTimeout(
           `${baseUrl}/auth/register`,
           {
