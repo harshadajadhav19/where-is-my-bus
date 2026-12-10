@@ -148,6 +148,18 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onLogout }) => {
   const [routeStopsInput, setRouteStopsInput] = useState('');
   const [expandedRouteRiders, setExpandedRouteRiders] = useState<Record<number, boolean>>({});
 
+  // Create User modal (Driver / Coordinator / Admin)
+  const [createUserOpen, setCreateUserOpen] = useState(false);
+  const [newUserRole, setNewUserRole] = useState<'DRIVER' | 'COORDINATOR' | 'ADMIN'>('DRIVER');
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPhone, setNewUserPhone] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [newUserBusId, setNewUserBusId] = useState('');
+  const [newUserLicense, setNewUserLicense] = useState('');
+  const [newUserDept, setNewUserDept] = useState('Transport Operations');
+  const [creatingUser, setCreatingUser] = useState(false);
+
   const loadLiveTracking = useCallback(async (silent = false) => {
     if (!silent) setLiveLoading(true);
     try {
@@ -1506,9 +1518,27 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onLogout }) => {
           <View>
             <View style={styles.rowBetween}>
               <Text style={styles.sectionHeader}>Users & Bus Assignments</Text>
-              <TouchableOpacity style={styles.sortBtn} onPress={() => setDirSortAsc(v => !v)}>
-                <Text style={styles.sortBtnText}>{dirSortAsc ? 'Sort: A → Z' : 'Sort: Z → A'}</Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <TouchableOpacity
+                  style={styles.tableActionPrimary}
+                  onPress={() => {
+                    setNewUserRole('DRIVER');
+                    setNewUserName('');
+                    setNewUserEmail('');
+                    setNewUserPhone('');
+                    setNewUserPassword('');
+                    setNewUserBusId('');
+                    setNewUserLicense('');
+                    setNewUserDept('Transport Operations');
+                    setCreateUserOpen(true);
+                  }}
+                >
+                  <Text style={styles.tableActionPrimaryText}>+ Create User</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.sortBtn} onPress={() => setDirSortAsc(v => !v)}>
+                  <Text style={styles.sortBtnText}>{dirSortAsc ? 'Sort: A → Z' : 'Sort: Z → A'}</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>
@@ -2536,6 +2566,153 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onLogout }) => {
               </TouchableOpacity>
             </View>
           </View>
+        </View>
+      )}
+
+      {/* Create Driver / Coordinator / Admin Modal */}
+      {createUserOpen && (
+        <View style={styles.modalOverlay}>
+          <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
+            <View style={styles.modalCard}>
+              <Text style={styles.modalTitle}>Create Official Account</Text>
+              <Text style={styles.modalSub}>
+                Only Admin can create Driver, Coordinator, or Admin accounts.
+              </Text>
+              <View style={styles.chipRow}>
+                {(['DRIVER', 'COORDINATOR', 'ADMIN'] as const).map(r => (
+                  <TouchableOpacity
+                    key={r}
+                    style={[styles.chip, newUserRole === r && styles.chipActive]}
+                    onPress={() => setNewUserRole(r)}
+                  >
+                    <Text style={[styles.chipText, newUserRole === r && styles.chipTextActive]}>
+                      {r}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Full Name"
+                value={newUserName}
+                onChangeText={setNewUserName}
+              />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Email (e.g. driver@sgi.edu.in)"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                value={newUserEmail}
+                onChangeText={setNewUserEmail}
+              />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="10-Digit Mobile Number"
+                keyboardType="numeric"
+                maxLength={10}
+                value={newUserPhone}
+                onChangeText={setNewUserPhone}
+              />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Password (max 6 chars)"
+                secureTextEntry
+                maxLength={6}
+                value={newUserPassword}
+                onChangeText={setNewUserPassword}
+              />
+              {newUserRole === 'DRIVER' && (
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="Driving License Number (optional)"
+                  value={newUserLicense}
+                  onChangeText={setNewUserLicense}
+                />
+              )}
+              {newUserRole === 'COORDINATOR' && (
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="Department (optional)"
+                  value={newUserDept}
+                  onChangeText={setNewUserDept}
+                />
+              )}
+              {newUserRole !== 'ADMIN' && (
+                <Dropdown
+                  label="Assign Bus (Optional)"
+                  value={newUserBusId}
+                  options={[
+                    { label: '-- Leave Unassigned --', value: '' },
+                    ...buses.map(b => ({
+                      label: `${b.bus_number} (${b.route_name || 'No Route'})`,
+                      value: String(b.id)
+                    }))
+                  ]}
+                  onSelect={setNewUserBusId}
+                />
+              )}
+              <View style={styles.modalBtnRow}>
+                <TouchableOpacity
+                  onPress={() => setCreateUserOpen(false)}
+                  style={styles.modalCancel}
+                  disabled={creatingUser}
+                >
+                  <Text style={styles.modalCancelText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.modalConfirm}
+                  disabled={creatingUser}
+                  onPress={async () => {
+                    if (newUserName.trim().length < 2) {
+                      Alert.alert('Validation', 'Please enter full name (at least 2 characters).');
+                      return;
+                    }
+                    if (!newUserEmail.trim().includes('@')) {
+                      Alert.alert('Validation', 'Please enter a valid email address.');
+                      return;
+                    }
+                    if (!/^\d{10}$/.test(newUserPhone.trim())) {
+                      Alert.alert('Validation', 'Mobile number must be exactly 10 digits.');
+                      return;
+                    }
+                    if (!newUserPassword.trim() || newUserPassword.trim().length > 6) {
+                      Alert.alert('Validation', 'Password is required (max 6 characters).');
+                      return;
+                    }
+                    setCreatingUser(true);
+                    try {
+                      await api.createUser({
+                        role: newUserRole,
+                        full_name: newUserName.trim(),
+                        email: newUserEmail.trim().toLowerCase(),
+                        phone: newUserPhone.trim(),
+                        password: newUserPassword.trim(),
+                        assigned_bus_id: newUserBusId ? Number(newUserBusId) : undefined,
+                        license_number:
+                          newUserRole === 'DRIVER' ? newUserLicense.trim() || undefined : undefined,
+                        department:
+                          newUserRole === 'COORDINATOR' ? newUserDept.trim() || undefined : undefined
+                      });
+                      await loadDashboard(true);
+                      setCreateUserOpen(false);
+                      Alert.alert(
+                        'Account Created',
+                        `${newUserRole} account created for ${newUserName.trim()}. They can now login with ${newUserEmail.trim().toLowerCase()}.`
+                      );
+                    } catch (err: any) {
+                      Alert.alert('Error', err?.message || 'Could not create account.');
+                    } finally {
+                      setCreatingUser(false);
+                    }
+                  }}
+                >
+                  <Text style={styles.modalConfirmText}>
+                    {creatingUser ? 'Creating...' : 'Create User'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </ScrollView>
         </View>
       )}
     </View>
