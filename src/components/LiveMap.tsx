@@ -330,6 +330,40 @@ function buildMapHtml(
     };
 
     var geoWatchId = null;
+    function emitGpsPos(pos) {
+      if (!window.ReactNativeWebView) return;
+      var speedMs = pos.coords.speed;
+      var speedKmh = (typeof speedMs === 'number' && speedMs >= 0) ? Math.round(speedMs * 3.6) : 0;
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'GPS_UPDATE',
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        speedKmh: speedKmh,
+        accuracy: Math.round((pos.coords.accuracy || 5) * 10) / 10
+      }));
+    }
+    function startGeoWatch(highAccuracy) {
+      if (geoWatchId !== null) {
+        navigator.geolocation.clearWatch(geoWatchId);
+        geoWatchId = null;
+      }
+      geoWatchId = navigator.geolocation.watchPosition(
+        emitGpsPos,
+        function(err) {
+          if (highAccuracy) {
+            startGeoWatch(false);
+            return;
+          }
+          if (window.ReactNativeWebView) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({
+              type: 'GPS_ERROR',
+              message: err.message || 'Unable to read GPS signal.'
+            }));
+          }
+        },
+        { enableHighAccuracy: highAccuracy, maximumAge: highAccuracy ? 5000 : 10000, timeout: 15000 }
+      );
+    }
     window.setDeviceGpsWatch = function(enabled) {
       if (!navigator.geolocation) {
         if (enabled && window.ReactNativeWebView) {
@@ -342,30 +376,12 @@ function buildMapHtml(
       }
       if (enabled) {
         if (geoWatchId !== null) return;
-        geoWatchId = navigator.geolocation.watchPosition(
-          function(pos) {
-            if (window.ReactNativeWebView) {
-              var speedMs = pos.coords.speed;
-              var speedKmh = (typeof speedMs === 'number' && speedMs >= 0) ? Math.round(speedMs * 3.6) : 0;
-              window.ReactNativeWebView.postMessage(JSON.stringify({
-                type: 'GPS_UPDATE',
-                latitude: pos.coords.latitude,
-                longitude: pos.coords.longitude,
-                speedKmh: speedKmh,
-                accuracy: Math.round((pos.coords.accuracy || 5) * 10) / 10
-              }));
-            }
-          },
-          function(err) {
-            if (window.ReactNativeWebView) {
-              window.ReactNativeWebView.postMessage(JSON.stringify({
-                type: 'GPS_ERROR',
-                message: err.message || 'Unable to read GPS signal.'
-              }));
-            }
-          },
-          { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+        navigator.geolocation.getCurrentPosition(
+          emitGpsPos,
+          function() {},
+          { enableHighAccuracy: false, maximumAge: 15000, timeout: 5000 }
         );
+        startGeoWatch(true);
       } else if (geoWatchId !== null) {
         navigator.geolocation.clearWatch(geoWatchId);
         geoWatchId = null;
