@@ -585,7 +585,7 @@ export const LiveMap: React.FC<LiveMapProps> = ({
               <MapWebView
                 ref={webViewRef}
                 originWhitelist={['*']}
-                source={{ html: mapHtml }}
+                source={{ html: mapHtml, baseUrl: 'https://localhost' }}
                 javaScriptEnabled
                 domStorageEnabled
                 geolocationEnabled
