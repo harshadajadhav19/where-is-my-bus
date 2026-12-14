@@ -330,6 +330,7 @@ function buildMapHtml(
     };
 
     var geoWatchId = null;
+    var coarseWatchId = null;
     function emitGpsPos(pos) {
       if (!window.ReactNativeWebView) return;
       var speedMs = pos.coords.speed;
@@ -342,28 +343,6 @@ function buildMapHtml(
         accuracy: Math.round((pos.coords.accuracy || 5) * 10) / 10
       }));
     }
-    function startGeoWatch(highAccuracy) {
-      if (geoWatchId !== null) {
-        navigator.geolocation.clearWatch(geoWatchId);
-        geoWatchId = null;
-      }
-      geoWatchId = navigator.geolocation.watchPosition(
-        emitGpsPos,
-        function(err) {
-          if (highAccuracy) {
-            startGeoWatch(false);
-            return;
-          }
-          if (window.ReactNativeWebView) {
-            window.ReactNativeWebView.postMessage(JSON.stringify({
-              type: 'GPS_ERROR',
-              message: err.message || 'Unable to read GPS signal.'
-            }));
-          }
-        },
-        { enableHighAccuracy: highAccuracy, maximumAge: highAccuracy ? 5000 : 10000, timeout: 15000 }
-      );
-    }
     window.setDeviceGpsWatch = function(enabled) {
       if (!navigator.geolocation) {
         if (enabled && window.ReactNativeWebView) {
@@ -375,16 +354,41 @@ function buildMapHtml(
         return;
       }
       if (enabled) {
-        if (geoWatchId !== null) return;
+        if (geoWatchId !== null || coarseWatchId !== null) return;
+        // Immediate network/fused fix (works indoors just like Google Maps)
         navigator.geolocation.getCurrentPosition(
           emitGpsPos,
           function() {},
-          { enableHighAccuracy: false, maximumAge: 15000, timeout: 5000 }
+          { enableHighAccuracy: false, maximumAge: 0, timeout: 10000 }
         );
-        startGeoWatch(true);
-      } else if (geoWatchId !== null) {
-        navigator.geolocation.clearWatch(geoWatchId);
-        geoWatchId = null;
+        // Continuous network/fused watch for reliable indoor & urban updates
+        coarseWatchId = navigator.geolocation.watchPosition(
+          emitGpsPos,
+          function() {},
+          { enableHighAccuracy: false, maximumAge: 0, timeout: 15000 }
+        );
+        // Continuous high-accuracy GPS watch for outdoor road precision
+        geoWatchId = navigator.geolocation.watchPosition(
+          emitGpsPos,
+          function(err) {
+            if (coarseWatchId === null && window.ReactNativeWebView) {
+              window.ReactNativeWebView.postMessage(JSON.stringify({
+                type: 'GPS_ERROR',
+                message: err.message || 'Unable to read GPS signal.'
+              }));
+            }
+          },
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+        );
+      } else {
+        if (geoWatchId !== null) {
+          navigator.geolocation.clearWatch(geoWatchId);
+          geoWatchId = null;
+        }
+        if (coarseWatchId !== null) {
+          navigator.geolocation.clearWatch(coarseWatchId);
+          coarseWatchId = null;
+        }
       }
     };
   </script>
