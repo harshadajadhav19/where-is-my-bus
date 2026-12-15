@@ -689,7 +689,7 @@ export const LiveMap: React.FC<LiveMapProps> = ({
         ) : (
           <View style={styles.unavailableBox}>
             <Text style={{ fontSize: 40, marginBottom: 8 }}>⏸️</Text>
-            <Text style={styles.unavailableTitle}>No Active Bus Trip</Text>
+            <Text style={styles.unavailableTitle}>Bus Location Unavailable</Text>
             <Text style={styles.unavailableSubtitle}>
               The assigned driver has not started this trip yet. Real-time GPS location will appear here once the trip begins.
             </Text>

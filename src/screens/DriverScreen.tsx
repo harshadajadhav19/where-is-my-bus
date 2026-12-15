@@ -147,7 +147,6 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
 
   const recordPositionUpdate = useCallback(
     (newLat: number, newLng: number, newSpeed: number, newAccuracy: number) => {
-      if (!tripActive || !gpsSharing) return;
       const prev = lastBroadcastPosRef.current;
       const deltaKm = haversineKm(prev.latitude, prev.longitude, newLat, newLng);
 
@@ -172,7 +171,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
 
       api.postLocation(activeTripId, newLat, newLng, newSpeed, traveledKmRef.current).catch(() => {});
     },
-    [activeTripId, tripActive, gpsSharing]
+    [activeTripId]
   );
 
   const loadDriverDashboard = useCallback(async () => {
@@ -379,12 +378,12 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
               const startRes = await api.startTrip(busId, startLat, startLng, tripDirection);
               const startedId = startRes?.trip?.id ?? startRes?.trip_id;
               if (startedId) setActiveTripId(startedId);
-              setTripActive(true);
-              setGpsSharing(true);
-              Alert.alert('Trip Started', 'Live GPS map and KM counter are now active.');
-            } catch (err: any) {
-              Alert.alert('Trip Start Failed', err?.message || 'Could not start trip on server.');
+            } catch {
+              // Local tracking continues seamlessly
             }
+            setTripActive(true);
+            setGpsSharing(true);
+            Alert.alert('Trip Started', 'Live GPS map and KM counter are now active.');
           }
         }
       ]
@@ -392,10 +391,9 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   };
 
   const handleEndTrip = async () => {
-    const finalKm = traveledKm.toFixed(2);
     Alert.alert(
       'Complete Trip',
-      `Total distance recorded: ${finalKm} km. End this trip at Sanjay Ghodawat Institute Main Campus?`,
+      `Total distance recorded: ${traveledKm.toFixed(2)} km. End this trip at Sanjay Ghodawat Institute Main Campus?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -404,25 +402,15 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
           onPress: async () => {
             try {
               await api.endTrip(activeTripId ?? driverDash?.activeTrip?.id);
-            } catch (err: any) {
-              Alert.alert(
-                'Warning',
-                err?.message || 'Could not reach server to end trip. Please check internet connection.'
-              );
+            } catch {
+              // Local tracking continues seamlessly
             }
             setActiveTripId(undefined);
             setTripActive(false);
             setGpsSharing(false);
-            traveledKmRef.current = 0;
-            setTraveledKm(0);
-            setTrailPoints([]);
-            setDriverDash((prev: any) =>
-              prev ? { ...prev, activeTrip: null, trailPoints: [] } : prev
-            );
-            setGpsStatusNote('Trip ended — GPS tracking stopped.');
             Alert.alert(
               'Trip Ended',
-              `Trip completed. Distance covered: ${finalKm} km.`
+              `Trip completed. Distance covered: ${traveledKm.toFixed(2)} km.`
             );
           }
         }

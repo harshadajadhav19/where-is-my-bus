@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { authenticate, requireRole, AuthenticatedRequest } from '../middleware/auth';
 import { CURRENT_ACADEMIC_YEAR, dataStore, nextId, STATIC_COLLEGE_FEE } from '../db/store';
 import { computeStudentFees, getDirectionalStops, isValidEmail, isValidPhone, validateSingleDropPoint } from '../utils/validation';
-import { calculateDistanceMeters, calculateETA, isTripLocationFresh } from '../services/geofence.service';
+import { calculateDistanceMeters, calculateETA } from '../services/geofence.service';
 import {
   applyReceiptDecision,
   applyStaffDecision,
@@ -2162,15 +2162,14 @@ router.post('/buses/:id/deallocate', (req: AuthenticatedRequest, res: Response) 
 router.get('/live-tracking', (_req: AuthenticatedRequest, res: Response) => {
   const busesTracking = dataStore.buses.map(bus => {
     const enriched = enrichBus(bus);
-    const rawActiveTrip = dataStore.trips.find(t => t.bus_id === bus.id && t.status === 'ACTIVE') || null;
-    const isLive = Boolean(
-      rawActiveTrip &&
-        rawActiveTrip.current_lat != null &&
-        rawActiveTrip.current_lng != null &&
-        isTripLocationFresh(rawActiveTrip.last_updated)
-    );
-    const activeTrip = isLive ? rawActiveTrip : null;
-    const refTrip = activeTrip;
+    const activeTrip = dataStore.trips.find(t => t.bus_id === bus.id && t.status === 'ACTIVE') || null;
+    const lastCompletedTrip =
+      !activeTrip
+        ? dataStore.trips.find(
+            t => t.bus_id === bus.id && t.status === 'COMPLETED' && t.current_lat && t.current_lng
+          ) || null
+        : null;
+    const refTrip = activeTrip || lastCompletedTrip;
 
     const rawRoute = bus.route_id ? dataStore.routes.find(r => r.id === bus.route_id) || null : null;
     const tripDir: 'TO_COLLEGE' | 'FROM_COLLEGE' =
@@ -2236,9 +2235,9 @@ router.get('/live-tracking', (_req: AuthenticatedRequest, res: Response) => {
     return {
       bus: enriched,
       route: rawRoute ? { ...rawRoute, stops: directionalStops } : null,
-      isLive,
+      isLive: Boolean(activeTrip && activeTrip.current_lat && activeTrip.current_lng),
       activeTrip,
-      lastKnownTrip: null,
+      lastKnownTrip: lastCompletedTrip,
       trailPoints,
       traveledKm: refTrip?.traveled_km ?? 0,
       remainingDistanceKm,

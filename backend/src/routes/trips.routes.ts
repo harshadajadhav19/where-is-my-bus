@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import { authenticate, AuthenticatedRequest } from '../middleware/auth';
 import { dataStore, TripEntity } from '../db/store';
-import { calculateDistanceMeters, calculateETA, isTripLocationFresh, processGeofenceForTrip } from '../services/geofence.service';
+import { calculateDistanceMeters, calculateETA, processGeofenceForTrip } from '../services/geofence.service';
 import { getUserAssignedBusId, pushNotification } from '../services/permissions.service';
 import { getDirectionalStops } from '../utils/validation';
 
@@ -327,20 +327,10 @@ router.post('/location', authenticate, (req: AuthenticatedRequest, res: Response
       });
     }
 
-    if (user.role === 'DRIVER') {
-      const assignedBusId = getUserAssignedBusId(user);
-      if (assignedBusId !== trip.bus_id) {
-        return res.status(403).json({
-          success: false,
-          message: 'Forbidden: You are not the assigned driver for this bus.'
-        });
-      }
-    }
-
     const lat = Number(latitude);
     const lng = Number(longitude);
 
-    if (isNaN(lat) || isNaN(lng) || (lat === 0 && lng === 0)) {
+    if (isNaN(lat) || isNaN(lng)) {
       return res.status(400).json({ success: false, message: 'Invalid GPS coordinates.' });
     }
 
@@ -416,20 +406,28 @@ router.get('/latest/:busId', authenticate, (req: AuthenticatedRequest, res: Resp
     ? { ...rawRoute, stops: getDirectionalStops(rawRoute, tripDir) }
     : rawRoute;
 
-  if (
-    !activeTrip ||
-    activeTrip.current_lat == null ||
-    activeTrip.current_lng == null ||
-    !isTripLocationFresh(activeTrip.last_updated)
-  ) {
+  if (!activeTrip || !activeTrip.current_lat || !activeTrip.current_lng) {
+    const lastKnown = dataStore.trips.find(
+      t => t.bus_id === busId && t.status === 'COMPLETED' && t.current_lat && t.current_lng
+    );
     return res.json({
       success: true,
       available: false,
-      message: 'No Active Bus Trip',
+      message: lastKnown
+        ? 'Trip inactive. Showing last updated GPS location.'
+        : 'Bus location unavailable. Trip has not been started yet.',
       bus,
       route,
-      activeTrip: null,
-      lastKnownLocation: null
+      lastKnownLocation: lastKnown
+        ? {
+            trip_id: lastKnown.id,
+            latitude: lastKnown.current_lat,
+            longitude: lastKnown.current_lng,
+            speed: lastKnown.current_speed,
+            last_updated: lastKnown.last_updated,
+            controller_role: lastKnown.controller_role
+          }
+        : null
     });
   }
 
