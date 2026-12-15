@@ -72,7 +72,7 @@ const MAX_TRAIL_POINTS = 300;
 const MIN_MOVEMENT_KM = 0.005; // 5m threshold to filter stationary GPS drift
 
 export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
-  const [tripActive, setTripActive] = useState(true);
+  const [tripActive, setTripActive] = useState(false);
   const [gpsSharing, setGpsSharing] = useState(true);
   const [gpsSource, setGpsSource] = useState<GpsSourceMode>('DEVICE');
   const [gpsStatusNote, setGpsStatusNote] = useState<string>('Waiting for device GPS fix...');
@@ -109,6 +109,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
     longitude: 74.2435
   });
   const traveledKmRef = useRef<number>(0);
+  const hasRealDeviceGpsRef = useRef<boolean>(false);
 
   const driverStops: RouteStop[] = useMemo(() => {
     if (driverDash?.route?.stops && driverDash.route.stops.length > 0) {
@@ -146,6 +147,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
 
   const recordPositionUpdate = useCallback(
     (newLat: number, newLng: number, newSpeed: number, newAccuracy: number) => {
+      if (!tripActive || !gpsSharing) return;
       const prev = lastBroadcastPosRef.current;
       const deltaKm = haversineKm(prev.latitude, prev.longitude, newLat, newLng);
 
@@ -170,7 +172,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
 
       api.postLocation(activeTripId, newLat, newLng, newSpeed, traveledKmRef.current).catch(() => {});
     },
-    [activeTripId]
+    [activeTripId, tripActive, gpsSharing]
   );
 
   const loadDriverDashboard = useCallback(async () => {
@@ -191,7 +193,11 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
           if (res.data.activeTrip.direction === 'FROM_COLLEGE' || res.data.activeTrip.direction === 'TO_COLLEGE') {
             setTripDirection(res.data.activeTrip.direction);
           }
-          if (res.data.activeTrip.current_lat && res.data.activeTrip.current_lng) {
+          if (
+            res.data.activeTrip.current_lat &&
+            res.data.activeTrip.current_lng &&
+            !(gpsSource === 'DEVICE' && hasRealDeviceGpsRef.current)
+          ) {
             const lat = Number(res.data.activeTrip.current_lat);
             const lng = Number(res.data.activeTrip.current_lng);
             lastBroadcastPosRef.current = { latitude: lat, longitude: lng };
@@ -271,8 +277,31 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
 
   const handleDeviceGps = useCallback(
     (reading: DeviceGpsReading) => {
-      if (!tripActive || !gpsSharing || gpsSource !== 'DEVICE') return;
-      setGpsStatusNote(`Live phone GPS active (±${reading.accuracy}m)`);
+      if (gpsSource !== 'DEVICE') return;
+
+      if (!hasRealDeviceGpsRef.current) {
+        hasRealDeviceGpsRef.current = true;
+        lastBroadcastPosRef.current = { latitude: reading.latitude, longitude: reading.longitude };
+        setTrailPoints([{ latitude: reading.latitude, longitude: reading.longitude }]);
+      }
+
+      if (!tripActive || !gpsSharing) {
+        setGpsStatusNote(
+          !tripActive
+            ? `Trip Not Started — Device GPS ready (±${reading.accuracy}m)`
+            : `GPS paused — Device GPS ready (±${reading.accuracy}m)`
+        );
+        setCoords({
+          latitude: Number(reading.latitude.toFixed(5)),
+          longitude: Number(reading.longitude.toFixed(5)),
+          speed: Math.round(reading.speedKmh),
+          accuracy: Number(reading.accuracy.toFixed(1)),
+          lastUpdate: new Date().toLocaleTimeString()
+        });
+        return;
+      }
+
+      setGpsStatusNote(`Live GPS Connected (±${reading.accuracy}m)`);
       recordPositionUpdate(reading.latitude, reading.longitude, reading.speedKmh, reading.accuracy);
     },
     [tripActive, gpsSharing, gpsSource, recordPositionUpdate]
@@ -330,7 +359,15 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
           text: 'Start Trip Now',
           onPress: async () => {
             if (gpsSource === 'DEVICE') {
-              await requestLocationPermission();
+              const allowed = await requestLocationPermission();
+              if (!allowed) return;
+              if (!hasRealDeviceGpsRef.current) {
+                Alert.alert(
+                  'Waiting for Phone GPS',
+                  'Actual mobile GPS coordinates have not been acquired yet. Please ensure Location/GPS is enabled on your phone and wait for a GPS fix.'
+                );
+                return;
+              }
             }
             const busId = driverDash?.bus?.id || 1;
             const startStop = driverStops[0];
@@ -353,8 +390,12 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
               const startRes = await api.startTrip(busId, startLat, startLng, tripDirection);
               const startedId = startRes?.trip?.id ?? startRes?.trip_id;
               if (startedId) setActiveTripId(startedId);
-            } catch {
-              // Local tracking continues seamlessly
+            } catch (err: any) {
+              Alert.alert(
+                'Trip Start Failed',
+                err?.message || 'Could not start trip on server. Please check connection.'
+              );
+              return;
             }
             setTripActive(true);
             setGpsSharing(true);
@@ -377,12 +418,19 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
           onPress: async () => {
             try {
               await api.endTrip(activeTripId ?? driverDash?.activeTrip?.id);
-            } catch {
-              // Local tracking continues seamlessly
+            } catch (err: any) {
+              Alert.alert('End Trip Warning', err?.message || 'Could not notify server, stopping local GPS.');
             }
             setActiveTripId(undefined);
             setTripActive(false);
             setGpsSharing(false);
+            traveledKmRef.current = 0;
+            setTraveledKm(0);
+            setTrailPoints(
+              hasRealDeviceGpsRef.current ? [{ latitude: coords.latitude, longitude: coords.longitude }] : []
+            );
+            setDriverDash((prev: any) => (prev ? { ...prev, activeTrip: null, trailPoints: [] } : prev));
+            setGpsStatusNote('Trip Completed — GPS broadcasting stopped.');
             Alert.alert(
               'Trip Ended',
               `Trip completed. Distance covered: ${traveledKm.toFixed(2)} km.`
@@ -692,7 +740,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
           distanceKm={routeProgress.distanceToDestinationKm}
           traveledKm={traveledKm}
           trailPoints={trailPoints}
-          enableDeviceGps={tripActive && gpsSharing && gpsSource === 'DEVICE'}
+          enableDeviceGps={gpsSource === 'DEVICE'}
           showMapWhenInactive
           onDeviceGps={handleDeviceGps}
           onDeviceGpsError={handleDeviceGpsError}

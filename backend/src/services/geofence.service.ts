@@ -23,6 +23,17 @@ export function calculateDistanceMeters(
   return R * c;
 }
 
+export function isTripLocationFresh(
+  lastUpdated?: string | null,
+  maxAgeMs: number = 120_000
+): boolean {
+  if (!lastUpdated) return false;
+  const ts = new Date(lastUpdated).getTime();
+  if (isNaN(ts)) return false;
+  const age = Date.now() - ts;
+  return age >= -5000 && age <= maxAgeMs;
+}
+
 /**
  * Estimates arrival time in minutes based on distance and speed.
  * Modular structure ready for future integration of scikit-learn Random Forest ETA model.

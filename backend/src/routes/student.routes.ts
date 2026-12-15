@@ -4,7 +4,7 @@ import path from 'path';
 import { authenticate, requireRole, AuthenticatedRequest } from '../middleware/auth';
 import { photoUpload, upload } from '../middleware/upload';
 import { ACADEMIC_YEARS, CURRENT_ACADEMIC_YEAR, dataStore, nextId } from '../db/store';
-import { calculateDistanceMeters, calculateETA } from '../services/geofence.service';
+import { calculateDistanceMeters, calculateETA, isTripLocationFresh } from '../services/geofence.service';
 import { logAudit, pushNotification } from '../services/permissions.service';
 import { computeStudentFees, getDirectionalStops } from '../utils/validation';
 
@@ -78,7 +78,12 @@ router.get('/dashboard', authenticate, requireRole('STUDENT'), (req: Authenticat
 
   if (profile.fee_status === 'APPROVED' && bus) {
     const trip = dataStore.trips.find(t => t.bus_id === bus.id && t.status === 'ACTIVE');
-    if (trip && trip.current_lat && trip.current_lng) {
+    if (
+      trip &&
+      trip.current_lat != null &&
+      trip.current_lng != null &&
+      isTripLocationFresh(trip.last_updated)
+    ) {
       activeTrip = {
         id: trip.id,
         bus_id: trip.bus_id,

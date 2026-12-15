@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import { authenticate, AuthenticatedRequest } from '../middleware/auth';
 import { dataStore, TripEntity } from '../db/store';
-import { calculateDistanceMeters, calculateETA, processGeofenceForTrip } from '../services/geofence.service';
+import { calculateDistanceMeters, calculateETA, isTripLocationFresh, processGeofenceForTrip } from '../services/geofence.service';
 import { getUserAssignedBusId, pushNotification } from '../services/permissions.service';
 import { getDirectionalStops } from '../utils/validation';
 
@@ -80,12 +80,25 @@ router.post('/start', authenticate, (req: AuthenticatedRequest, res: Response) =
       });
     }
 
+    const parsedStartLat = Number(start_lat);
+    const parsedStartLng = Number(start_lng);
+    if (
+      start_lat === undefined ||
+      start_lng === undefined ||
+      isNaN(parsedStartLat) ||
+      isNaN(parsedStartLng) ||
+      (parsedStartLat === 0 && parsedStartLng === 0)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid GPS coordinates (start_lat, start_lng) are required to start a trip.'
+      });
+    }
+
     // Determine route
     const route =
       (bus.route_id ? dataStore.routes.find(r => r.id === bus.route_id) : undefined) ||
       dataStore.routes[0];
-    const dirStops = getDirectionalStops(route, tripDirection);
-    const startStop = dirStops[0];
     const newTrip = {
       id: dataStore.trips.reduce((m, t) => (t.id > m ? t.id : m), 0) + 1,
       bus_id: busId,
@@ -96,10 +109,10 @@ router.post('/start', authenticate, (req: AuthenticatedRequest, res: Response) =
       start_time: new Date().toISOString(),
       end_time: null,
       status: 'ACTIVE' as const,
-      start_lat: Number(start_lat) || startStop?.latitude || 16.7032,
-      start_lng: Number(start_lng) || startStop?.longitude || 74.2435,
-      current_lat: Number(start_lat) || startStop?.latitude || 16.7032,
-      current_lng: Number(start_lng) || startStop?.longitude || 74.2435,
+      start_lat: parsedStartLat,
+      start_lng: parsedStartLng,
+      current_lat: parsedStartLat,
+      current_lng: parsedStartLng,
       current_speed: 0,
       traveled_km: 0,
       last_updated: new Date().toISOString()
@@ -327,10 +340,20 @@ router.post('/location', authenticate, (req: AuthenticatedRequest, res: Response
       });
     }
 
+    if (user.role === 'DRIVER') {
+      const assignedBusId = getUserAssignedBusId(user);
+      if (assignedBusId !== trip.bus_id) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: You are not the assigned driver for this bus.'
+        });
+      }
+    }
+
     const lat = Number(latitude);
     const lng = Number(longitude);
 
-    if (isNaN(lat) || isNaN(lng)) {
+    if (isNaN(lat) || isNaN(lng) || (lat === 0 && lng === 0)) {
       return res.status(400).json({ success: false, message: 'Invalid GPS coordinates.' });
     }
 
@@ -406,28 +429,20 @@ router.get('/latest/:busId', authenticate, (req: AuthenticatedRequest, res: Resp
     ? { ...rawRoute, stops: getDirectionalStops(rawRoute, tripDir) }
     : rawRoute;
 
-  if (!activeTrip || !activeTrip.current_lat || !activeTrip.current_lng) {
-    const lastKnown = dataStore.trips.find(
-      t => t.bus_id === busId && t.status === 'COMPLETED' && t.current_lat && t.current_lng
-    );
+  if (
+    !activeTrip ||
+    activeTrip.current_lat == null ||
+    activeTrip.current_lng == null ||
+    !isTripLocationFresh(activeTrip.last_updated)
+  ) {
     return res.json({
       success: true,
       available: false,
-      message: lastKnown
-        ? 'Trip inactive. Showing last updated GPS location.'
-        : 'Bus location unavailable. Trip has not been started yet.',
+      message: 'No Active Bus Trip',
       bus,
       route,
-      lastKnownLocation: lastKnown
-        ? {
-            trip_id: lastKnown.id,
-            latitude: lastKnown.current_lat,
-            longitude: lastKnown.current_lng,
-            speed: lastKnown.current_speed,
-            last_updated: lastKnown.last_updated,
-            controller_role: lastKnown.controller_role
-          }
-        : null
+      activeTrip: null,
+      lastKnownLocation: null
     });
   }
 

@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import { authenticate, requireRole, AuthenticatedRequest } from '../middleware/auth';
 import { dataStore } from '../db/store';
-import { calculateDistanceMeters, calculateETA } from '../services/geofence.service';
+import { calculateDistanceMeters, calculateETA, isTripLocationFresh } from '../services/geofence.service';
 import { getDirectionalStops } from '../utils/validation';
 
 const router = Router();
@@ -29,7 +29,12 @@ router.get('/dashboard', authenticate, requireRole('PARENT'), (req: Authenticate
 
     if (profile?.fee_status === 'APPROVED' && bus) {
       const trip = dataStore.trips.find(t => t.bus_id === bus.id && t.status === 'ACTIVE');
-      if (trip && trip.current_lat && trip.current_lng) {
+      if (
+        trip &&
+        trip.current_lat != null &&
+        trip.current_lng != null &&
+        isTripLocationFresh(trip.last_updated)
+      ) {
         activeTrip = {
           id: trip.id,
           bus_id: trip.bus_id,

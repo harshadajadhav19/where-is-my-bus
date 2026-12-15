@@ -312,7 +312,7 @@ export const StudentScreen: React.FC<StudentScreenProps> = ({ onLogout }) => {
               ) : (
                 <View style={styles.lockedTrackingCard}>
                   <Text style={{ fontSize: 36, marginBottom: 8 }}>🚌</Text>
-                  <Text style={styles.lockedTitle}>Trip Not Started</Text>
+                  <Text style={styles.lockedTitle}>No Active Bus Trip</Text>
                   <Text style={styles.lockedDesc}>
                     Your bus has not started its trip yet. Live tracking will appear here once the driver starts.
                   </Text>

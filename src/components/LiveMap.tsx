@@ -330,6 +330,19 @@ function buildMapHtml(
     };
 
     var geoWatchId = null;
+    var coarseWatchId = null;
+    function emitGpsPos(pos) {
+      if (!window.ReactNativeWebView) return;
+      var speedMs = pos.coords.speed;
+      var speedKmh = (typeof speedMs === 'number' && speedMs >= 0) ? Math.round(speedMs * 3.6) : 0;
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'GPS_UPDATE',
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        speedKmh: speedKmh,
+        accuracy: Math.round((pos.coords.accuracy || 5) * 10) / 10
+      }));
+    }
     window.setDeviceGpsWatch = function(enabled) {
       if (!navigator.geolocation) {
         if (enabled && window.ReactNativeWebView) {
@@ -341,34 +354,38 @@ function buildMapHtml(
         return;
       }
       if (enabled) {
-        if (geoWatchId !== null) return;
+        if (geoWatchId !== null || coarseWatchId !== null) return;
+        navigator.geolocation.getCurrentPosition(
+          emitGpsPos,
+          function() {},
+          { enableHighAccuracy: false, maximumAge: 0, timeout: 10000 }
+        );
+        coarseWatchId = navigator.geolocation.watchPosition(
+          emitGpsPos,
+          function() {},
+          { enableHighAccuracy: false, maximumAge: 0, timeout: 15000 }
+        );
         geoWatchId = navigator.geolocation.watchPosition(
-          function(pos) {
-            if (window.ReactNativeWebView) {
-              var speedMs = pos.coords.speed;
-              var speedKmh = (typeof speedMs === 'number' && speedMs >= 0) ? Math.round(speedMs * 3.6) : 0;
-              window.ReactNativeWebView.postMessage(JSON.stringify({
-                type: 'GPS_UPDATE',
-                latitude: pos.coords.latitude,
-                longitude: pos.coords.longitude,
-                speedKmh: speedKmh,
-                accuracy: Math.round((pos.coords.accuracy || 5) * 10) / 10
-              }));
-            }
-          },
+          emitGpsPos,
           function(err) {
-            if (window.ReactNativeWebView) {
+            if (coarseWatchId === null && window.ReactNativeWebView) {
               window.ReactNativeWebView.postMessage(JSON.stringify({
                 type: 'GPS_ERROR',
                 message: err.message || 'Unable to read GPS signal.'
               }));
             }
           },
-          { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
         );
-      } else if (geoWatchId !== null) {
-        navigator.geolocation.clearWatch(geoWatchId);
-        geoWatchId = null;
+      } else {
+        if (geoWatchId !== null) {
+          navigator.geolocation.clearWatch(geoWatchId);
+          geoWatchId = null;
+        }
+        if (coarseWatchId !== null) {
+          navigator.geolocation.clearWatch(coarseWatchId);
+          coarseWatchId = null;
+        }
       }
     };
   </script>
@@ -569,7 +586,7 @@ export const LiveMap: React.FC<LiveMapProps> = ({
               <MapWebView
                 ref={webViewRef}
                 originWhitelist={['*']}
-                source={{ html: mapHtml }}
+                source={{ html: mapHtml, baseUrl: 'https://localhost' }}
                 javaScriptEnabled
                 domStorageEnabled
                 geolocationEnabled
@@ -629,7 +646,7 @@ export const LiveMap: React.FC<LiveMapProps> = ({
         ) : (
           <View style={styles.unavailableBox}>
             <Text style={{ fontSize: 40, marginBottom: 8 }}>⏸️</Text>
-            <Text style={styles.unavailableTitle}>Bus Location Unavailable</Text>
+            <Text style={styles.unavailableTitle}>No Active Bus Trip</Text>
             <Text style={styles.unavailableSubtitle}>
               The assigned driver has not started this trip yet. Real-time GPS location will appear here once the trip begins.
             </Text>
