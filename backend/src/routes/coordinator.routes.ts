@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import { authenticate, requireRole, AuthenticatedRequest } from '../middleware/auth';
 import { dataStore } from '../db/store';
 import { getDirectionalStops } from '../utils/validation';
+import { isTripLocationFresh } from '../services/geofence.service';
 import {
   applyStaffDecision,
   getBusSeatSplit,
@@ -75,9 +76,16 @@ router.get('/dashboard', (req: AuthenticatedRequest, res: Response) => {
     : bus?.route_id
     ? dataStore.routes.find(r => r.id === bus.route_id)
     : null;
-  const activeTrip = bus
+  const rawActiveTrip = bus
     ? dataStore.trips.find(t => t.bus_id === bus.id && t.status === 'ACTIVE') || null
     : null;
+  const activeTrip =
+    rawActiveTrip &&
+    rawActiveTrip.current_lat != null &&
+    rawActiveTrip.current_lng != null &&
+    isTripLocationFresh(rawActiveTrip.last_updated)
+      ? rawActiveTrip
+      : null;
   const route = rawRoute
     ? {
         ...rawRoute,
