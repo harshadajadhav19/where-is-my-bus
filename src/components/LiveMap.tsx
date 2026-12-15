@@ -3,7 +3,6 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { WebView, WebViewMessageEvent, WebViewProps } from 'react-native-webview';
 import { COLORS } from '../theme/colors';
 import { RouteStop, ActiveTrip } from '../types';
-import { computeStopStatuses } from '../utils/geo';
 
 type WebViewHandle = {
   injectJavaScript: (script: string) => void;
@@ -331,19 +330,6 @@ function buildMapHtml(
     };
 
     var geoWatchId = null;
-    var coarseWatchId = null;
-    function emitGpsPos(pos) {
-      if (!window.ReactNativeWebView) return;
-      var speedMs = pos.coords.speed;
-      var speedKmh = (typeof speedMs === 'number' && speedMs >= 0) ? Math.round(speedMs * 3.6) : 0;
-      window.ReactNativeWebView.postMessage(JSON.stringify({
-        type: 'GPS_UPDATE',
-        latitude: pos.coords.latitude,
-        longitude: pos.coords.longitude,
-        speedKmh: speedKmh,
-        accuracy: Math.round((pos.coords.accuracy || 5) * 10) / 10
-      }));
-    }
     window.setDeviceGpsWatch = function(enabled) {
       if (!navigator.geolocation) {
         if (enabled && window.ReactNativeWebView) {
@@ -355,41 +341,34 @@ function buildMapHtml(
         return;
       }
       if (enabled) {
-        if (geoWatchId !== null || coarseWatchId !== null) return;
-        // Immediate network/fused fix (works indoors just like Google Maps)
-        navigator.geolocation.getCurrentPosition(
-          emitGpsPos,
-          function() {},
-          { enableHighAccuracy: false, maximumAge: 0, timeout: 10000 }
-        );
-        // Continuous network/fused watch for reliable indoor & urban updates
-        coarseWatchId = navigator.geolocation.watchPosition(
-          emitGpsPos,
-          function() {},
-          { enableHighAccuracy: false, maximumAge: 0, timeout: 15000 }
-        );
-        // Continuous high-accuracy GPS watch for outdoor road precision
+        if (geoWatchId !== null) return;
         geoWatchId = navigator.geolocation.watchPosition(
-          emitGpsPos,
+          function(pos) {
+            if (window.ReactNativeWebView) {
+              var speedMs = pos.coords.speed;
+              var speedKmh = (typeof speedMs === 'number' && speedMs >= 0) ? Math.round(speedMs * 3.6) : 0;
+              window.ReactNativeWebView.postMessage(JSON.stringify({
+                type: 'GPS_UPDATE',
+                latitude: pos.coords.latitude,
+                longitude: pos.coords.longitude,
+                speedKmh: speedKmh,
+                accuracy: Math.round((pos.coords.accuracy || 5) * 10) / 10
+              }));
+            }
+          },
           function(err) {
-            if (coarseWatchId === null && window.ReactNativeWebView) {
+            if (window.ReactNativeWebView) {
               window.ReactNativeWebView.postMessage(JSON.stringify({
                 type: 'GPS_ERROR',
                 message: err.message || 'Unable to read GPS signal.'
               }));
             }
           },
-          { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+          { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
         );
-      } else {
-        if (geoWatchId !== null) {
-          navigator.geolocation.clearWatch(geoWatchId);
-          geoWatchId = null;
-        }
-        if (coarseWatchId !== null) {
-          navigator.geolocation.clearWatch(coarseWatchId);
-          coarseWatchId = null;
-        }
+      } else if (geoWatchId !== null) {
+        navigator.geolocation.clearWatch(geoWatchId);
+        geoWatchId = null;
       }
     };
   </script>
@@ -429,18 +408,6 @@ export const LiveMap: React.FC<LiveMapProps> = ({
   const stopsSignature = useMemo(
     () => displayStops.map(s => `${s.id}:${s.latitude}:${s.longitude}`).join('|'),
     [displayStops]
-  );
-
-  const stopStatuses = useMemo(
-    () =>
-      computeStopStatuses(
-        currentLat,
-        currentLng,
-        displayStops,
-        activeTrip?.current_speed ?? 0,
-        isTripActive
-      ),
-    [currentLat, currentLng, displayStops, activeTrip?.current_speed, isTripActive]
   );
 
   // Keep HTML stable during live GPS updates so the WebView never reloads on coordinate ticks
@@ -602,7 +569,7 @@ export const LiveMap: React.FC<LiveMapProps> = ({
               <MapWebView
                 ref={webViewRef}
                 originWhitelist={['*']}
-                source={{ html: mapHtml, baseUrl: 'https://localhost' }}
+                source={{ html: mapHtml }}
                 javaScriptEnabled
                 domStorageEnabled
                 geolocationEnabled
@@ -625,8 +592,6 @@ export const LiveMap: React.FC<LiveMapProps> = ({
                   const isUserDrop =
                     userDropPoint &&
                     stop.stop_name.toLowerCase().includes(userDropPoint.toLowerCase());
-                  const stInfo = stopStatuses[stop.id];
-                  const status = stInfo?.status || 'UPCOMING';
 
                   return (
                     <View key={stop.id} style={styles.stopRow}>
@@ -635,23 +600,12 @@ export const LiveMap: React.FC<LiveMapProps> = ({
                           style={[
                             styles.stopPin,
                             isUserPickup && styles.pickupPin,
-                            isUserDrop && styles.dropPin,
-                            status === 'COMPLETED' && styles.completedPin,
-                            status === 'APPROACHING' && styles.approachingPin
+                            isUserDrop && styles.dropPin
                           ]}
                         >
-                          <Text style={styles.pinNumber}>
-                            {status === 'COMPLETED' ? '✓' : stop.stop_order}
-                          </Text>
+                          <Text style={styles.pinNumber}>{stop.stop_order}</Text>
                         </View>
-                        {idx < displayStops.length - 1 && (
-                          <View
-                            style={[
-                              styles.stopConnectorLine,
-                              status === 'COMPLETED' && styles.completedConnectorLine
-                            ]}
-                          />
-                        )}
+                        {idx < displayStops.length - 1 && <View style={styles.stopConnectorLine} />}
                       </View>
 
                       <View style={styles.stopDetails}>
@@ -659,25 +613,11 @@ export const LiveMap: React.FC<LiveMapProps> = ({
                           <Text style={[styles.stopName, isUserPickup && styles.highlightStop]}>
                             {stop.stop_name}
                           </Text>
-                          {status === 'COMPLETED' && (
-                            <Text style={styles.completedTag}>Completed</Text>
-                          )}
-                          {status === 'APPROACHING' && (
-                            <Text style={styles.approachingTag}>Approaching</Text>
-                          )}
-                          {status === 'UPCOMING' && (
-                            <Text style={styles.upcomingTag}>Upcoming</Text>
-                          )}
                           {isUserPickup && <Text style={styles.pickupTag}>Your Pickup</Text>}
                           {isUserDrop && <Text style={styles.dropTag}>Your Drop</Text>}
                         </View>
                         <Text style={styles.stopCoords}>
                           GPS: {stop.latitude.toFixed(4)}°N, {stop.longitude.toFixed(4)}°E
-                          {isTripActive && stInfo?.distanceKm !== null
-                            ? status === 'COMPLETED'
-                              ? ' • Passed'
-                              : ` • ${stInfo.distanceKm} km (~${stInfo.etaMinutes} min)`
-                            : ''}
                         </Text>
                       </View>
                     </View>
@@ -884,16 +824,6 @@ const styles = StyleSheet.create({
   dropPin: {
     backgroundColor: COLORS.primary
   },
-  completedPin: {
-    backgroundColor: '#2E7D32'
-  },
-  approachingPin: {
-    backgroundColor: '#F57C00',
-    transform: [{ scale: 1.1 }]
-  },
-  completedConnectorLine: {
-    backgroundColor: '#2E7D32'
-  },
   pinNumber: {
     color: COLORS.white,
     fontSize: 10,
@@ -938,33 +868,6 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
     fontSize: 9,
     fontWeight: '800',
-    paddingVertical: 2,
-    paddingHorizontal: 6,
-    borderRadius: 4
-  },
-  completedTag: {
-    backgroundColor: '#E8F5E9',
-    color: '#2E7D32',
-    fontSize: 9,
-    fontWeight: '800',
-    paddingVertical: 2,
-    paddingHorizontal: 6,
-    borderRadius: 4
-  },
-  approachingTag: {
-    backgroundColor: '#FFF3E0',
-    color: '#E65100',
-    fontSize: 9,
-    fontWeight: '800',
-    paddingVertical: 2,
-    paddingHorizontal: 6,
-    borderRadius: 4
-  },
-  upcomingTag: {
-    backgroundColor: '#ECEFF1',
-    color: '#546E7A',
-    fontSize: 9,
-    fontWeight: '700',
     paddingVertical: 2,
     paddingHorizontal: 6,
     borderRadius: 4

@@ -19,8 +19,7 @@ import {
 
 const router = Router();
 
-const PUBLIC_REGISTER_ROLES = ['STUDENT', 'PARENT', 'STAFF'] as const;
-const RESTRICTED_ROLES = ['ADMIN', 'COORDINATOR', 'DRIVER'] as const;
+const VALID_ROLES = ['STUDENT', 'PARENT', 'ADMIN', 'COORDINATOR', 'DRIVER', 'STAFF'] as const;
 
 function cleanupUploadedFile(file?: Express.Multer.File) {
   if (file?.path && fs.existsSync(file.path)) {
@@ -72,14 +71,7 @@ router.post('/register', optionalRegisterUploads, async (req: any, res: Response
     }
 
     const cleanRole = String(role).trim().toUpperCase() as UserEntity['role'];
-    if ((RESTRICTED_ROLES as readonly string[]).includes(cleanRole)) {
-      cleanupUploadedFiles(req);
-      return res.status(403).json({
-        success: false,
-        message: 'Driver, Coordinator, and Admin accounts can only be created by the Transport Admin.'
-      });
-    }
-    if (!(PUBLIC_REGISTER_ROLES as readonly string[]).includes(cleanRole)) {
+    if (!VALID_ROLES.includes(cleanRole)) {
       cleanupUploadedFiles(req);
       return res.status(400).json({ success: false, message: 'Invalid account role selected.' });
     }
