@@ -82,8 +82,7 @@ router.get('/dashboard', (req: AuthenticatedRequest, res: Response) => {
   const activeTrip =
     rawActiveTrip &&
     rawActiveTrip.current_lat != null &&
-    rawActiveTrip.current_lng != null &&
-    isTripLocationFresh(rawActiveTrip.last_updated)
+    rawActiveTrip.current_lng != null
       ? rawActiveTrip
       : null;
   const route = rawRoute

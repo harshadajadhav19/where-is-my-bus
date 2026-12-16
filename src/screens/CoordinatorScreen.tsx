@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -7,12 +7,16 @@ import {
   TouchableOpacity,
   Alert,
   TextInput,
-  ActivityIndicator
+  ActivityIndicator,
+  Platform,
+  PermissionsAndroid,
+  NativeEventEmitter,
+  NativeModules
 } from 'react-native';
 import { COLORS } from '../theme/colors';
 import { Header } from '../components/Header';
 import { StatusBadge } from '../components/StatusBadge';
-import { LiveMap } from '../components/LiveMap';
+import { LiveMap, DeviceGpsReading } from '../components/LiveMap';
 import { BreakdownModal } from '../components/BreakdownModal';
 import { ComplaintsSection } from '../components/ComplaintsSection';
 import { AnnouncementsSection } from '../components/AnnouncementsSection';
@@ -55,6 +59,33 @@ export const CoordinatorScreen: React.FC<CoordinatorScreenProps> = ({ onLogout }
 
   const [breakdownModalOpen, setBreakdownModalOpen] = useState(false);
 
+  const coordCoordsRef = useRef<{ latitude: number; longitude: number; speedKmh: number }>({
+    latitude: 16.7032,
+    longitude: 74.2435,
+    speedKmh: 0
+  });
+  const hasRealDeviceGpsRef = useRef<boolean>(false);
+  const lastPostTimeRef = useRef<number>(0);
+
+  const requestLocationPermission = useCallback(async (): Promise<boolean> => {
+    if (Platform.OS !== 'android') return true;
+    try {
+      const granted = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+        {
+          title: 'Live GPS Location Permission',
+          message:
+            'Where Is My Bus needs GPS access when Coordinator takes over a substitute trip.',
+          buttonPositive: 'Allow GPS',
+          buttonNegative: 'Deny'
+        }
+      );
+      return granted === PermissionsAndroid.RESULTS.GRANTED;
+    } catch {
+      return false;
+    }
+  }, []);
+
   // Roster search & sort
   const [rosterSearch, setRosterSearch] = useState('');
   const [rosterSortAsc, setRosterSortAsc] = useState(true);
@@ -90,6 +121,68 @@ export const CoordinatorScreen: React.FC<CoordinatorScreenProps> = ({ onLogout }
     }, 4000);
     return () => clearInterval(pollInterval);
   }, [loadDashboard]);
+
+  const handleDeviceGps = useCallback(
+    (reading: DeviceGpsReading) => {
+      hasRealDeviceGpsRef.current = true;
+      coordCoordsRef.current = {
+        latitude: reading.latitude,
+        longitude: reading.longitude,
+        speedKmh: reading.speedKmh
+      };
+
+      const isCoordController =
+        substituteTripActive &&
+        canControlTrip &&
+        dash?.activeTrip?.controller_role === 'COORDINATOR';
+
+      if (!isCoordController) return;
+
+      const now = Date.now();
+      if (now - lastPostTimeRef.current >= 2000) {
+        lastPostTimeRef.current = now;
+        api
+          .postLocation(
+            dash?.activeTrip?.id,
+            reading.latitude,
+            reading.longitude,
+            reading.speedKmh
+          )
+          .catch(() => {});
+      }
+    },
+    [substituteTripActive, canControlTrip, dash?.activeTrip?.id, dash?.activeTrip?.controller_role]
+  );
+
+  const handleDeviceGpsRef = useRef(handleDeviceGps);
+  handleDeviceGpsRef.current = handleDeviceGps;
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !canControlTrip) return;
+    const gpsMod = NativeModules.GpsLocationModule;
+    if (!gpsMod) return;
+
+    let cancelled = false;
+    const emitter = new NativeEventEmitter(gpsMod);
+    const updateSub = emitter.addListener('GpsLocationUpdate', (reading: any) => {
+      if (!cancelled && reading?.latitude != null && reading?.longitude != null) {
+        handleDeviceGpsRef.current(reading as DeviceGpsReading);
+      }
+    });
+
+    (async () => {
+      const allowed = await requestLocationPermission();
+      if (!cancelled && allowed) {
+        gpsMod.startWatching().catch(() => {});
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      updateSub.remove();
+      gpsMod.stopWatching();
+    };
+  }, [canControlTrip, requestLocationPermission]);
 
   const permissions: CoordinatorPermissions | null = dash?.permissions || null;
   const approvedStudents: StudentRosterItem[] = useMemo(() => {
@@ -162,7 +255,23 @@ export const CoordinatorScreen: React.FC<CoordinatorScreenProps> = ({ onLogout }
           text: 'Start Substitute Trip',
           onPress: async () => {
             try {
-              await api.startTrip(bus?.id || 1, 16.7032, 74.2435);
+              const allowed = await requestLocationPermission();
+              if (!allowed) {
+                Alert.alert('Permission Required', 'Please allow GPS permission to broadcast live location.');
+                return;
+              }
+              if (!hasRealDeviceGpsRef.current) {
+                Alert.alert(
+                  'Waiting for Phone GPS',
+                  'Actual mobile GPS coordinates have not been acquired yet. Please ensure Location/GPS is enabled on your phone and try again.'
+                );
+                return;
+              }
+              await api.startTrip(
+                bus?.id || 1,
+                coordCoordsRef.current.latitude,
+                coordCoordsRef.current.longitude
+              );
               setSubstituteTripActive(true);
               loadDashboard();
               Alert.alert('Substitute Trip Started', 'Your phone is now broadcasting live GPS.');
@@ -331,7 +440,9 @@ export const CoordinatorScreen: React.FC<CoordinatorScreenProps> = ({ onLogout }
               activeTrip={dash?.activeTrip || null}
               trailPoints={dash?.trailPoints || []}
               traveledKm={dash?.traveledKm ?? 0}
+              enableDeviceGps={canControlTrip}
               showMapWhenInactive
+              onDeviceGps={handleDeviceGps}
               onRefresh={loadDashboard}
             />
 
