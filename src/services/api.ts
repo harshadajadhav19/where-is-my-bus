@@ -1,12 +1,12 @@
 import { Platform } from 'react-native';
 import { User, UserRole } from '../types';
 
-// Cloud (Render / Railway) URL — deploy kelyavar ithe taka, e.g. 'https://my-bus-api.onrender.com'
+// Cloud (Render / Railway) URL — deploy kelyavar ithe taka, e.g. 'https://where-is-my-bus-hdk2.onrender.com'
 const CLOUD_SERVER_URL = 'https://where-is-my-bus-hdk2.onrender.com';
 
 // Real phone vapraycha asel tar laptop cha IPv4 ithe tak, jase '192.168.1.5'
 // Kinva app chya Login screen varun 'Server IP' button madhun pan set karu shakto.
-const REAL_PHONE_IP = '10.114.170.52';
+const REAL_PHONE_IP = '10.189.101.52';
 
 const PORT = 5001;
 

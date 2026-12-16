@@ -185,10 +185,11 @@ router.post('/end', authenticate, (req: AuthenticatedRequest, res: Response) => 
       return res.status(404).json({ success: false, message: 'Active trip not found.' });
     }
 
-    if (trip.controller_user_id !== user.id && user.role !== 'ADMIN') {
+    const isAssignedDriver = user.role === 'DRIVER' && getUserAssignedBusId(user) === trip.bus_id;
+    if (trip.controller_user_id !== user.id && !isAssignedDriver) {
       return res.status(403).json({
         success: false,
-        message: 'Only the trip controller or Admin can end this trip.'
+        message: 'Only the assigned Driver or the Coordinator who started this trip can end it.'
       });
     }
 
@@ -333,10 +334,11 @@ router.post('/location', authenticate, (req: AuthenticatedRequest, res: Response
       return res.status(404).json({ success: false, message: 'Active trip not found.' });
     }
 
-    if (trip.controller_user_id !== user.id) {
+    const isAssignedDriver = user.role === 'DRIVER' && getUserAssignedBusId(user) === trip.bus_id;
+    if (trip.controller_user_id !== user.id && !isAssignedDriver) {
       return res.status(403).json({
         success: false,
-        message: 'Unauthorized: Location must be shared from the authorized controller’s phone.'
+        message: 'Unauthorized: Location must be shared from the assigned Driver or active Coordinator.'
       });
     }
 
@@ -371,17 +373,26 @@ router.post('/location', authenticate, (req: AuthenticatedRequest, res: Response
     trip.current_speed = Number(speed) || 0;
     trip.last_updated = new Date().toISOString();
 
-    // Append to location history
-    dataStore.tripLocationHistory.push({
-      id: dataStore.tripLocationHistory.length + 1,
-      trip_id: trip.id,
-      latitude: lat,
-      longitude: lng,
-      accuracy: Number(accuracy) || 0,
-      speed: Number(speed) || 0,
-      heading: Number(heading) || 0,
-      recorded_at: new Date().toISOString()
-    });
+    // Append to location history only when moved >= 5m (or first point) to avoid duplicate bloat
+    const lastHist = [...dataStore.tripLocationHistory]
+      .reverse()
+      .find(pt => pt.trip_id === trip.id);
+    const movedEnough =
+      !lastHist ||
+      calculateDistanceMeters(lastHist.latitude, lastHist.longitude, lat, lng) >= 5;
+
+    if (movedEnough) {
+      dataStore.tripLocationHistory.push({
+        id: dataStore.tripLocationHistory.length + 1,
+        trip_id: trip.id,
+        latitude: lat,
+        longitude: lng,
+        accuracy: Number(accuracy) || 0,
+        speed: Number(speed) || 0,
+        heading: Number(heading) || 0,
+        recorded_at: new Date().toISOString()
+      });
+    }
 
     // Run geofencing / approaching threshold calculation
     processGeofenceForTrip(trip.id, trip.bus_id, lat, lng);

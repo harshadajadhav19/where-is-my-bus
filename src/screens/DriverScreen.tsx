@@ -23,13 +23,10 @@ import { AnnouncementsSection } from '../components/AnnouncementsSection';
 import { api } from '../services/api';
 import { BreakdownReport, RouteStop } from '../types';
 import { computeRouteProgress, haversineKm } from '../utils/geo';
-import { getDirectionalStops, TripDirection } from '../constants/transport';
 
 interface DriverScreenProps {
   onLogout: () => void;
 }
-
-type GpsSourceMode = 'DEVICE' | 'SIMULATION';
 
 const DEFAULT_STOPS: RouteStop[] = [
   {
@@ -76,14 +73,13 @@ const MIN_MOVEMENT_KM = 0.005; // 5m threshold to filter stationary GPS drift
 export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   const [tripActive, setTripActive] = useState(false);
   const [gpsSharing, setGpsSharing] = useState(true);
-  const [gpsSource, setGpsSource] = useState<GpsSourceMode>('DEVICE');
   const [gpsStatusNote, setGpsStatusNote] = useState<string>('Waiting for device GPS fix...');
   const [breakdownModalOpen, setBreakdownModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'COCKPIT' | 'SORTED' | 'BREAKDOWNS' | 'COMPLAINTS' | 'NOTICES'>('COCKPIT');
-  const [tripDirection, setTripDirection] = useState<TripDirection>('TO_COLLEGE');
   const [breakdowns, setBreakdowns] = useState<BreakdownReport[]>([]);
   const [driverDash, setDriverDash] = useState<any>(null);
   const [activeTripId, setActiveTripId] = useState<number | undefined>(undefined);
+  const [tripBusy, setTripBusy] = useState(false);
   const [rosterAsc, setRosterAsc] = useState(true);
   const [rosterSearch, setRosterSearch] = useState('');
 
@@ -102,26 +98,20 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
     lastUpdate: 'Just now'
   });
 
-  const simProgressRef = useRef<{ segmentIndex: number; stepRatio: number }>({
-    segmentIndex: 0,
-    stepRatio: 0
-  });
   const lastBroadcastPosRef = useRef<GpsPoint>({
     latitude: 16.7032,
     longitude: 74.2435
   });
   const traveledKmRef = useRef<number>(0);
   const hasRealDeviceGpsRef = useRef<boolean>(false);
+  const lastPostTimeRef = useRef<number>(0);
 
   const driverStops: RouteStop[] = useMemo(() => {
     if (driverDash?.route?.stops && driverDash.route.stops.length > 0) {
-      if (tripActive && driverDash?.activeTrip?.direction) {
-        return [...driverDash.route.stops].sort((a, b) => a.stop_order - b.stop_order);
-      }
-      return getDirectionalStops(driverDash.route, tripDirection);
+      return [...driverDash.route.stops].sort((a, b) => a.stop_order - b.stop_order);
     }
-    return tripDirection === 'FROM_COLLEGE' ? [...DEFAULT_STOPS].reverse().map((s, i) => ({ ...s, stop_order: i + 1 })) : DEFAULT_STOPS;
-  }, [driverDash, tripActive, tripDirection]);
+    return DEFAULT_STOPS;
+  }, [driverDash]);
 
   const requestLocationPermission = useCallback(async (): Promise<boolean> => {
     if (Platform.OS !== 'android') return true;
@@ -138,8 +128,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
       );
       const allowed = granted === PermissionsAndroid.RESULTS.GRANTED;
       if (!allowed) {
-        setGpsStatusNote('Location permission denied — switched to Route Simulation.');
-        setGpsSource('SIMULATION');
+        setGpsStatusNote('Location permission denied — please allow GPS permission to start trip.');
       }
       return allowed;
     } catch {
@@ -172,7 +161,11 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         lastUpdate: new Date().toLocaleTimeString()
       });
 
-      api.postLocation(activeTripId, newLat, newLng, newSpeed, traveledKmRef.current).catch(() => {});
+      const now = Date.now();
+      if (now - lastPostTimeRef.current >= 2000) {
+        lastPostTimeRef.current = now;
+        api.postLocation(activeTripId, newLat, newLng, newSpeed, traveledKmRef.current).catch(() => {});
+      }
     },
     [activeTripId, tripActive, gpsSharing]
   );
@@ -191,14 +184,15 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         }
         if (res.data.activeTrip) {
           setActiveTripId(res.data.activeTrip.id);
-          setTripActive(res.data.activeTrip.status === 'ACTIVE');
-          if (res.data.activeTrip.direction === 'FROM_COLLEGE' || res.data.activeTrip.direction === 'TO_COLLEGE') {
-            setTripDirection(res.data.activeTrip.direction);
+          const isActive = res.data.activeTrip.status === 'ACTIVE';
+          setTripActive(isActive);
+          if (isActive) {
+            setGpsSharing(true);
           }
           if (
             res.data.activeTrip.current_lat &&
             res.data.activeTrip.current_lng &&
-            !(gpsSource === 'DEVICE' && hasRealDeviceGpsRef.current)
+            !hasRealDeviceGpsRef.current
           ) {
             const lat = Number(res.data.activeTrip.current_lat);
             const lng = Number(res.data.activeTrip.current_lng);
@@ -236,51 +230,16 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
     loadDriverDashboard();
     loadBreakdowns();
     requestLocationPermission();
+
+    const syncInterval = setInterval(() => {
+      loadDriverDashboard();
+    }, 10000);
+
+    return () => clearInterval(syncInterval);
   }, [loadDriverDashboard, loadBreakdowns, requestLocationPermission]);
-
-  // Route-following simulation loop (active when gpsSource === 'SIMULATION')
-  useEffect(() => {
-    if (!tripActive || !gpsSharing || gpsSource !== 'SIMULATION' || driverStops.length < 2) {
-      return;
-    }
-
-    setGpsStatusNote('Simulating live bus movement along route stops');
-    const interval = setInterval(() => {
-      const state = simProgressRef.current;
-      let seg = state.segmentIndex;
-      let ratio = state.stepRatio + 0.14;
-
-      if (ratio >= 1) {
-        seg = (seg + 1) % (driverStops.length - 1);
-        ratio = 0;
-        if (seg === 0) {
-          // Reset loop back to starting depot without adding artificial jump km
-          const startStop = driverStops[0];
-          lastBroadcastPosRef.current = {
-            latitude: startStop.latitude,
-            longitude: startStop.longitude
-          };
-          setTrailPoints([{ latitude: startStop.latitude, longitude: startStop.longitude }]);
-        }
-      }
-
-      simProgressRef.current = { segmentIndex: seg, stepRatio: ratio };
-      const fromStop = driverStops[seg];
-      const toStop = driverStops[seg + 1];
-      const newLat = fromStop.latitude + (toStop.latitude - fromStop.latitude) * ratio;
-      const newLng = fromStop.longitude + (toStop.longitude - fromStop.longitude) * ratio;
-      const newSpeed = Math.floor(28 + Math.random() * 16);
-
-      recordPositionUpdate(newLat, newLng, newSpeed, 4.0);
-    }, 3000);
-
-    return () => clearInterval(interval);
-  }, [tripActive, gpsSharing, gpsSource, driverStops, recordPositionUpdate]);
 
   const handleDeviceGps = useCallback(
     (reading: DeviceGpsReading) => {
-      if (gpsSource !== 'DEVICE') return;
-
       if (!hasRealDeviceGpsRef.current) {
         hasRealDeviceGpsRef.current = true;
         lastBroadcastPosRef.current = { latitude: reading.latitude, longitude: reading.longitude };
@@ -306,7 +265,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
       setGpsStatusNote(`Live GPS Connected (±${reading.accuracy}m)`);
       recordPositionUpdate(reading.latitude, reading.longitude, reading.speedKmh, reading.accuracy);
     },
-    [tripActive, gpsSharing, gpsSource, recordPositionUpdate]
+    [tripActive, gpsSharing, recordPositionUpdate]
   );
 
   const handleDeviceGpsError = useCallback((message: string) => {
@@ -320,7 +279,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
 
   // Native Android LocationManager GPS watcher (reliable across Android devices, works pre-trip and in-trip)
   useEffect(() => {
-    if (Platform.OS !== 'android' || gpsSource !== 'DEVICE') return;
+    if (Platform.OS !== 'android') return;
     const gpsMod = NativeModules.GpsLocationModule;
     if (!gpsMod) return;
 
@@ -350,7 +309,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
       errorSub.remove();
       gpsMod.stopWatching();
     };
-  }, [gpsSource, requestLocationPermission]);
+  }, [requestLocationPermission]);
 
   const routeProgress = useMemo(
     () => computeRouteProgress(coords.latitude, coords.longitude, driverStops, coords.speed),
@@ -370,15 +329,6 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
       }
     : null;
 
-  const handleSwitchGpsSource = async (mode: GpsSourceMode) => {
-    if (mode === 'DEVICE') {
-      const ok = await requestLocationPermission();
-      if (!ok) return;
-      setGpsStatusNote('Waiting for device GPS fix...');
-    }
-    setGpsSource(mode);
-  };
-
   const handleResetOdometer = () => {
     traveledKmRef.current = 0;
     setTraveledKm(0);
@@ -387,6 +337,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   };
 
   const handleStartTrip = async () => {
+    if (tripBusy) return;
     if (!driverDash?.bus?.id) {
       Alert.alert('No Bus Allocated', 'You can start a trip only after Admin allocates a bus to you.');
       return;
@@ -399,7 +350,9 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         {
           text: 'Start Trip Now',
           onPress: async () => {
-            if (gpsSource === 'DEVICE') {
+            if (tripBusy) return;
+            setTripBusy(true);
+            try {
               const allowed = await requestLocationPermission();
               if (!allowed) return;
               if (!hasRealDeviceGpsRef.current) {
@@ -409,38 +362,49 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
                 );
                 return;
               }
-            }
-            const busId = driverDash?.bus?.id || 1;
-            const startStop = driverStops[0];
-            const startLat = gpsSource === 'SIMULATION' ? startStop.latitude : coords.latitude;
-            const startLng = gpsSource === 'SIMULATION' ? startStop.longitude : coords.longitude;
+              const busId = driverDash?.bus?.id || 1;
+              const startLat = coords.latitude;
+              const startLng = coords.longitude;
 
-            simProgressRef.current = { segmentIndex: 0, stepRatio: 0 };
-            lastBroadcastPosRef.current = { latitude: startLat, longitude: startLng };
-            traveledKmRef.current = 0;
-            setTraveledKm(0);
-            setTrailPoints([{ latitude: startLat, longitude: startLng }]);
-            setCoords(prev => ({
-              ...prev,
-              latitude: startLat,
-              longitude: startLng,
-              lastUpdate: new Date().toLocaleTimeString()
-            }));
+              lastBroadcastPosRef.current = { latitude: startLat, longitude: startLng };
+              traveledKmRef.current = 0;
+              setTraveledKm(0);
+              setTrailPoints([{ latitude: startLat, longitude: startLng }]);
+              setCoords(prev => ({
+                ...prev,
+                latitude: startLat,
+                longitude: startLng,
+                lastUpdate: new Date().toLocaleTimeString()
+              }));
 
-            try {
-              const startRes = await api.startTrip(busId, startLat, startLng, tripDirection);
-              const startedId = startRes?.trip?.id ?? startRes?.trip_id;
-              if (startedId) setActiveTripId(startedId);
-            } catch (err: any) {
-              Alert.alert(
-                'Trip Start Failed',
-                err?.message || 'Could not start trip on server. Please check connection.'
-              );
-              return;
+              try {
+                const startRes = await api.startTrip(busId, startLat, startLng, 'TO_COLLEGE');
+                const startedId = startRes?.trip?.id ?? startRes?.trip_id;
+                if (startedId) setActiveTripId(startedId);
+              } catch (err: any) {
+                const msg = String(err?.message || '');
+                if (msg.toLowerCase().includes('already actively running')) {
+                  await loadDriverDashboard();
+                  setTripActive(true);
+                  setGpsSharing(true);
+                  Alert.alert(
+                    'Active Trip Resumed',
+                    'A trip was already active on this bus. Synced with server and resumed live GPS tracking.'
+                  );
+                  return;
+                }
+                Alert.alert(
+                  'Trip Start Failed',
+                  msg || 'Could not start trip on server. Please check connection.'
+                );
+                return;
+              }
+              setTripActive(true);
+              setGpsSharing(true);
+              Alert.alert('Trip Started', 'Live GPS map and KM counter are now active.');
+            } finally {
+              setTripBusy(false);
             }
-            setTripActive(true);
-            setGpsSharing(true);
-            Alert.alert('Trip Started', 'Live GPS map and KM counter are now active.');
           }
         }
       ]
@@ -480,22 +444,6 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         }
       ]
     );
-  };
-
-  const handleReverseTrip = async () => {
-    try {
-      const res = await api.reverseTrip(activeTripId ?? driverDash?.activeTrip?.id);
-      const nextDir: TripDirection =
-        res?.trip?.direction === 'FROM_COLLEGE' ? 'FROM_COLLEGE' : 'TO_COLLEGE';
-      setTripDirection(nextDir);
-      await loadDriverDashboard();
-      Alert.alert(
-        'Trip Reversed 🔄',
-        res?.message || `Route direction & ETA updated to ${nextDir === 'FROM_COLLEGE' ? 'College → Village' : 'Village → College'}.`
-      );
-    } catch (err: any) {
-      Alert.alert('Reverse Failed', err?.message || 'Could not reverse trip direction.');
-    }
   };
 
   const handleBreakdownSubmit = async (desc: string) => {
@@ -781,7 +729,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
           distanceKm={routeProgress.distanceToDestinationKm}
           traveledKm={traveledKm}
           trailPoints={trailPoints}
-          enableDeviceGps={gpsSource === 'DEVICE'}
+          enableDeviceGps={true}
           showMapWhenInactive
           onDeviceGps={handleDeviceGps}
           onDeviceGpsError={handleDeviceGpsError}
@@ -791,86 +739,32 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         {/* Big Trip Control Action Button */}
         <View style={styles.controlCard}>
           <Text style={styles.cardHeader}>Trip Operational Control</Text>
-          <Text style={styles.controlSub}>
-            Choose Live Phone GPS for real road tracking or Route Simulation for indoor/emulator testing.
-          </Text>
-
-          {/* GPS Source Selector */}
-          <View style={styles.sourceSwitchRow}>
-            <TouchableOpacity
-              style={[styles.sourceBtn, gpsSource === 'DEVICE' && styles.sourceBtnActive]}
-              onPress={() => handleSwitchGpsSource('DEVICE')}
-            >
-              <Text style={[styles.sourceBtnText, gpsSource === 'DEVICE' && styles.sourceBtnTextActive]}>
-                📡 Live Phone GPS
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.sourceBtn, gpsSource === 'SIMULATION' && styles.sourceBtnActive]}
-              onPress={() => handleSwitchGpsSource('SIMULATION')}
-            >
-              <Text
-                style={[styles.sourceBtnText, gpsSource === 'SIMULATION' && styles.sourceBtnTextActive]}
-              >
-                🛣️ Route Simulation
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Trip Direction (Forward vs Reverse) */}
-          <View style={[styles.sourceSwitchRow, { marginTop: 6 }]}>
-            <TouchableOpacity
-              style={[styles.sourceBtn, tripDirection === 'TO_COLLEGE' && styles.sourceBtnActive]}
-              disabled={tripActive}
-              onPress={() => setTripDirection('TO_COLLEGE')}
-            >
-              <Text style={[styles.sourceBtnText, tripDirection === 'TO_COLLEGE' && styles.sourceBtnTextActive]}>
-                ➡️ To College
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.sourceBtn, tripDirection === 'FROM_COLLEGE' && styles.sourceBtnActive]}
-              disabled={tripActive}
-              onPress={() => setTripDirection('FROM_COLLEGE')}
-            >
-              <Text
-                style={[styles.sourceBtnText, tripDirection === 'FROM_COLLEGE' && styles.sourceBtnTextActive]}
-              >
-                🔄 Reverse (From College)
-              </Text>
-            </TouchableOpacity>
+          <View style={styles.livePhoneGpsBadge}>
+            <Text style={styles.livePhoneGpsBadgeText}>📡 Live Phone GPS</Text>
           </View>
           <Text style={styles.gpsStatusNote}>{gpsStatusNote}</Text>
 
           {tripActive ? (
-            <View style={{ gap: 8 }}>
-              <TouchableOpacity
-                style={[styles.startTripBtn, { backgroundColor: '#1976D2' }]}
-                onPress={handleReverseTrip}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.btnIcon}>🔄</Text>
-                <Text style={styles.startTripBtnText}>
-                  REVERSE TRIP ({tripDirection === 'FROM_COLLEGE' ? 'TO COLLEGE' : 'FROM COLLEGE'})
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.endTripBtn}
-                onPress={handleEndTrip}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.btnIcon}>⏹️</Text>
-                <Text style={styles.endTripBtnText}>END TRIP (COMPLETE COMMUTE)</Text>
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              style={[styles.endTripBtn, tripBusy && { opacity: 0.6 }]}
+              onPress={handleEndTrip}
+              disabled={tripBusy}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.btnIcon}>⏹️</Text>
+              <Text style={styles.endTripBtnText}>END TRIP (COMPLETE COMMUTE)</Text>
+            </TouchableOpacity>
           ) : (
             <TouchableOpacity
-              style={styles.startTripBtn}
+              style={[styles.startTripBtn, tripBusy && { opacity: 0.6 }]}
               onPress={handleStartTrip}
+              disabled={tripBusy}
               activeOpacity={0.85}
             >
               <Text style={styles.btnIcon}>▶️</Text>
-              <Text style={styles.startTripBtnText}>START TRIP & SHARE GPS</Text>
+              <Text style={styles.startTripBtnText}>
+                {tripBusy ? 'STARTING TRIP...' : 'START TRIP & SHARE GPS'}
+              </Text>
             </TouchableOpacity>
           )}
 
@@ -880,9 +774,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
               <Text style={styles.gpsTitle}>Phone GPS Broadcasting</Text>
               <Text style={styles.gpsSub}>
                 {gpsSharing
-                  ? gpsSource === 'DEVICE'
-                    ? 'Streaming real device GPS coordinates'
-                    : 'Streaming simulated route coordinates every 3s'
+                  ? 'Streaming real device GPS coordinates'
                   : 'Location streaming paused'}
               </Text>
             </View>
@@ -898,36 +790,6 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
               trackColor={{ false: COLORS.border, true: '#00C853' }}
             />
           </View>
-        </View>
-
-        {/* Live GPS Telemetry Box */}
-        <View style={styles.telemetryCard}>
-          <View style={styles.telemetryHeader}>
-            <Text style={styles.telemetryTitle}>Live Device GPS Telemetry</Text>
-            <View style={[styles.dot, { backgroundColor: gpsSharing ? '#00C853' : '#9E9E9E' }]} />
-          </View>
-
-          <View style={styles.metricGrid}>
-            <View style={styles.metricItem}>
-              <Text style={styles.metricLabel}>LATITUDE</Text>
-              <Text style={styles.metricVal}>{coords.latitude}° N</Text>
-            </View>
-            <View style={styles.metricItem}>
-              <Text style={styles.metricLabel}>LONGITUDE</Text>
-              <Text style={styles.metricVal}>{coords.longitude}° E</Text>
-            </View>
-            <View style={styles.metricItem}>
-              <Text style={styles.metricLabel}>SPEED</Text>
-              <Text style={styles.metricVal}>{coords.speed} km/h</Text>
-            </View>
-            <View style={styles.metricItem}>
-              <Text style={styles.metricLabel}>DISTANCE COVERED</Text>
-              <Text style={styles.metricVal}>{traveledKm.toFixed(2)} km</Text>
-            </View>
-          </View>
-          <Text style={styles.telemetryTime}>
-            Accuracy: ±{coords.accuracy}m • Last Update: {coords.lastUpdate}
-          </Text>
         </View>
 
         {/* Emergency Breakdown Button */}
@@ -1109,38 +971,21 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     color: COLORS.primary,
-    marginBottom: 4
+    marginBottom: 8
   },
-  controlSub: {
-    fontSize: 11,
-    color: COLORS.textMuted,
-    lineHeight: 16,
-    marginBottom: 10
-  },
-  sourceSwitchRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 6
-  },
-  sourceBtn: {
-    flex: 1,
-    paddingVertical: 8,
+  livePhoneGpsBadge: {
+    alignSelf: 'flex-start',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: '#F8F9FA',
-    alignItems: 'center'
-  },
-  sourceBtnActive: {
+    borderColor: COLORS.primary,
     backgroundColor: COLORS.dangerLight,
-    borderColor: COLORS.primary
+    marginBottom: 6
   },
-  sourceBtnText: {
+  livePhoneGpsBadgeText: {
     fontSize: 11,
     fontWeight: '700',
-    color: COLORS.textMuted
-  },
-  sourceBtnTextActive: {
     color: COLORS.primary
   },
   gpsStatusNote: {
@@ -1200,56 +1045,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: COLORS.textMuted,
     marginTop: 2
-  },
-  telemetryCard: {
-    backgroundColor: '#263238',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 12
-  },
-  telemetryHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10
-  },
-  telemetryTitle: {
-    color: COLORS.white,
-    fontSize: 12,
-    fontWeight: '800'
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4
-  },
-  metricGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8
-  },
-  metricItem: {
-    width: '48%',
-    backgroundColor: '#37474F',
-    borderRadius: 6,
-    padding: 8
-  },
-  metricLabel: {
-    color: '#90A4AE',
-    fontSize: 9,
-    fontWeight: '700'
-  },
-  metricVal: {
-    color: COLORS.white,
-    fontSize: 13,
-    fontWeight: '800',
-    marginTop: 2
-  },
-  telemetryTime: {
-    color: '#B0BEC5',
-    fontSize: 10,
-    marginTop: 8,
-    textAlign: 'right'
   },
   breakdownBtn: {
     backgroundColor: '#D32F2F',

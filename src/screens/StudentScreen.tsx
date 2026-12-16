@@ -305,8 +305,8 @@ export const StudentScreen: React.FC<StudentScreenProps> = ({ onLogout }) => {
                   userDropPoint={profile?.drop_location || ''}
                   activeTrip={activeTrip as any}
                   trailPoints={dash?.trailPoints || []}
-                  etaMinutes={dash?.etaMinutes ?? 0}
-                  distanceKm={dash?.distanceToPickupKm ?? 0}
+                  etaMinutes={dash?.etaMinutes ?? null}
+                  distanceKm={dash?.distanceToPickupKm ?? null}
                   onRefresh={() => loadDashboard()}
                 />
               ) : (

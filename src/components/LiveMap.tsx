@@ -548,7 +548,7 @@ export const LiveMap: React.FC<LiveMapProps> = ({
               <View style={styles.etaDivider} />
               <View style={styles.etaItem}>
                 <Text style={styles.etaLabel}>SPEED</Text>
-                <Text style={styles.etaValue}>{activeTrip?.current_speed || 35} km/h</Text>
+                <Text style={styles.etaValue}>{activeTrip?.current_speed ?? 0} km/h</Text>
               </View>
             </>
           )}
@@ -591,6 +591,7 @@ export const LiveMap: React.FC<LiveMapProps> = ({
                 domStorageEnabled
                 geolocationEnabled
                 nestedScrollEnabled
+                onLoadStart={() => setWebViewLoaded(false)}
                 onLoadEnd={() => setWebViewLoaded(true)}
                 onMessage={handleWebViewMessage}
                 style={styles.webView}

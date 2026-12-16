@@ -78,12 +78,7 @@ router.get('/dashboard', authenticate, requireRole('STUDENT'), (req: Authenticat
 
   if (profile.fee_status === 'APPROVED' && bus) {
     const trip = dataStore.trips.find(t => t.bus_id === bus.id && t.status === 'ACTIVE');
-    if (
-      trip &&
-      trip.current_lat != null &&
-      trip.current_lng != null &&
-      isTripLocationFresh(trip.last_updated)
-    ) {
+    if (trip && trip.current_lat != null && trip.current_lng != null) {
       activeTrip = {
         id: trip.id,
         bus_id: trip.bus_id,
