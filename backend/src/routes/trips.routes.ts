@@ -14,9 +14,11 @@ function findActiveTripForController(userId: number, role: string, tripId?: numb
   }
   const busId =
     role === 'DRIVER'
-      ? dataStore.driverProfiles.find(d => d.user_id === userId)?.assigned_bus_id
+      ? dataStore.driverProfiles.find(d => d.user_id === userId)?.assigned_bus_id ??
+        dataStore.buses.find(b => b.driver_user_id === userId)?.id
       : role === 'COORDINATOR'
-      ? dataStore.coordinatorProfiles.find(c => c.user_id === userId)?.assigned_bus_id
+      ? dataStore.coordinatorProfiles.find(c => c.user_id === userId)?.assigned_bus_id ??
+        dataStore.buses.find(b => b.coordinator_user_id === userId)?.id
       : undefined;
   if (busId) {
     return dataStore.trips.find(t => t.bus_id === busId && t.status === 'ACTIVE');

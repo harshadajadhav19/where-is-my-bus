@@ -23,6 +23,7 @@ class GpsLocationModule(private val reactContext: ReactApplicationContext) :
 
   private var locationManager: LocationManager? = null
   private var activeListener: LocationListener? = null
+  private var lastGpsFixMs: Long = 0L
 
   override fun getName(): String = "GpsLocationModule"
 
@@ -89,19 +90,31 @@ class GpsLocationModule(private val reactContext: ReactApplicationContext) :
           runCatching { lm.removeUpdates(prev) }
         }
 
-        // Emit freshest lastKnownLocation immediately if available (within 10 minutes)
+        // Emit freshest lastKnownLocation immediately if available (within 60 seconds)
         val candidates = listOfNotNull(
           runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull(),
           runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
         )
         val freshest = candidates.maxByOrNull { it.time }
-        if (freshest != null && (System.currentTimeMillis() - freshest.time) < 10 * 60 * 1000L) {
+        if (freshest != null && (System.currentTimeMillis() - freshest.time) < 60_000L) {
+          if (freshest.provider == LocationManager.GPS_PROVIDER) {
+            lastGpsFixMs = System.currentTimeMillis()
+          }
           emitLocation(freshest)
         }
 
         val listener = object : LocationListener {
           override fun onLocationChanged(location: Location) {
-            emitLocation(location)
+            val now = System.currentTimeMillis()
+            if (location.provider == LocationManager.GPS_PROVIDER) {
+              lastGpsFixMs = now
+              emitLocation(location)
+              return
+            }
+            // Prefer true satellite GPS over coarse network/cell-tower location when GPS is active
+            if (now - lastGpsFixMs > 10_000L) {
+              emitLocation(location)
+            }
           }
 
           @Deprecated("Deprecated in Java")

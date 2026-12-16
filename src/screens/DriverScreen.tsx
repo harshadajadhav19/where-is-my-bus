@@ -105,6 +105,8 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   const traveledKmRef = useRef<number>(0);
   const hasRealDeviceGpsRef = useRef<boolean>(false);
   const lastPostTimeRef = useRef<number>(0);
+  const tripActiveRef = useRef<boolean>(false);
+  tripActiveRef.current = tripActive;
 
   const driverStops: RouteStop[] = useMemo(() => {
     if (driverDash?.route?.stops && driverDash.route.stops.length > 0) {
@@ -186,7 +188,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
           setActiveTripId(res.data.activeTrip.id);
           const isActive = res.data.activeTrip.status === 'ACTIVE';
           setTripActive(isActive);
-          if (isActive) {
+          if (isActive && !tripActiveRef.current) {
             setGpsSharing(true);
           }
           if (

@@ -662,7 +662,16 @@ export const LiveMap: React.FC<LiveMapProps> = ({
             GPS: {currentLat.toFixed(5)}°N, {currentLng.toFixed(5)}°E
           </Text>
           <Text style={styles.telemetrySub}>
-            {isTripActive ? `Controller: ${activeTrip?.controller_role || 'DRIVER'}` : 'Ready to start'}
+            {isTripActive
+              ? `${activeTrip?.controller_role || 'DRIVER'}${
+                  activeTrip?.last_updated
+                    ? ` • ${(() => {
+                        const d = new Date(activeTrip.last_updated);
+                        return isNaN(d.getTime()) ? activeTrip.last_updated : d.toLocaleTimeString();
+                      })()}`
+                    : ''
+                }`
+              : 'Ready to start'}
           </Text>
         </View>
       )}
