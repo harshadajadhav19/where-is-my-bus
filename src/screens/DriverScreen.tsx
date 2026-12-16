@@ -9,7 +9,9 @@ import {
   Alert,
   Platform,
   PermissionsAndroid,
-  TextInput
+  TextInput,
+  NativeEventEmitter,
+  NativeModules
 } from 'react-native';
 import { COLORS } from '../theme/colors';
 import { Header } from '../components/Header';
@@ -310,6 +312,45 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   const handleDeviceGpsError = useCallback((message: string) => {
     setGpsStatusNote(`GPS signal issue: ${message}`);
   }, []);
+
+  const handleDeviceGpsRef = useRef(handleDeviceGps);
+  handleDeviceGpsRef.current = handleDeviceGps;
+  const handleDeviceGpsErrorRef = useRef(handleDeviceGpsError);
+  handleDeviceGpsErrorRef.current = handleDeviceGpsError;
+
+  // Native Android LocationManager GPS watcher (reliable across Android devices, works pre-trip and in-trip)
+  useEffect(() => {
+    if (Platform.OS !== 'android' || gpsSource !== 'DEVICE') return;
+    const gpsMod = NativeModules.GpsLocationModule;
+    if (!gpsMod) return;
+
+    let cancelled = false;
+    const emitter = new NativeEventEmitter(gpsMod);
+    const updateSub = emitter.addListener('GpsLocationUpdate', (reading: any) => {
+      if (!cancelled && reading?.latitude != null && reading?.longitude != null) {
+        handleDeviceGpsRef.current(reading as DeviceGpsReading);
+      }
+    });
+    const errorSub = emitter.addListener('GpsLocationError', (err: any) => {
+      if (!cancelled && err?.message) handleDeviceGpsErrorRef.current(String(err.message));
+    });
+
+    (async () => {
+      const allowed = await requestLocationPermission();
+      if (!cancelled && allowed) {
+        gpsMod.startWatching().catch((e: any) => {
+          if (!cancelled && e?.message) handleDeviceGpsErrorRef.current(e.message);
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      updateSub.remove();
+      errorSub.remove();
+      gpsMod.stopWatching();
+    };
+  }, [gpsSource, requestLocationPermission]);
 
   const routeProgress = useMemo(
     () => computeRouteProgress(coords.latitude, coords.longitude, driverStops, coords.speed),
