@@ -74,8 +74,8 @@ const HEARTBEAT_INTERVAL_MS = 10000; // Keep trip alive when stationary without 
 
 export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   const [tripActive, setTripActive] = useState(false);
-  const [gpsSharing, setGpsSharing] = useState(true);
-  const [gpsStatusNote, setGpsStatusNote] = useState<string>('Waiting for device GPS fix...');
+  const [gpsSharing, setGpsSharing] = useState(false);
+  const [gpsStatusNote, setGpsStatusNote] = useState<string>('Waiting for GPS permission...');
   const [breakdownModalOpen, setBreakdownModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'COCKPIT' | 'SORTED' | 'BREAKDOWNS' | 'COMPLAINTS' | 'NOTICES'>('COCKPIT');
   const [breakdowns, setBreakdowns] = useState<BreakdownReport[]>([]);
@@ -126,19 +126,30 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   const requestLocationPermission = useCallback(async (): Promise<boolean> => {
     if (Platform.OS !== 'android') return true;
     try {
-      const granted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-        {
-          title: 'Live GPS Location Permission',
-          message:
-            'Where Is My Bus needs GPS access to track bus location and count kilometers traveled during your trip.',
-          buttonPositive: 'Allow GPS',
-          buttonNegative: 'Deny'
-        }
+      const fineGranted = await PermissionsAndroid.check(
+        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION
       );
-      const allowed = granted === PermissionsAndroid.RESULTS.GRANTED;
+      if (fineGranted) {
+        setGpsStatusNote('Waiting for GPS fix...');
+        return true;
+      }
+      const results = await PermissionsAndroid.requestMultiple([
+        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+        PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION
+      ]);
+      const fine =
+        results[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION] ===
+        PermissionsAndroid.RESULTS.GRANTED;
+      const coarse =
+        results[PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION] ===
+        PermissionsAndroid.RESULTS.GRANTED;
+      const allowed = fine || coarse;
       if (!allowed) {
-        setGpsStatusNote('Location permission denied — please allow GPS permission to start trip.');
+        setGpsStatusNote('GPS permission denied — please allow Location permission in Settings.');
+      } else if (!fine) {
+        setGpsStatusNote('Approximate location only — enable Precise GPS for best accuracy.');
+      } else {
+        setGpsStatusNote('Waiting for GPS fix...');
       }
       return allowed;
     } catch {
@@ -313,14 +324,13 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   useEffect(() => {
     loadDriverDashboard();
     loadBreakdowns();
-    requestLocationPermission();
 
     const syncInterval = setInterval(() => {
       loadDriverDashboard();
     }, 10000);
 
     return () => clearInterval(syncInterval);
-  }, [loadDriverDashboard, loadBreakdowns, requestLocationPermission]);
+  }, [loadDriverDashboard, loadBreakdowns]);
 
   const handleDeviceGps = useCallback(
     (reading: DeviceGpsReading) => {
@@ -439,10 +449,20 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
             try {
               const allowed = await requestLocationPermission();
               if (!allowed) return;
+              if (!hasRealDeviceGpsRef.current && Platform.OS === 'android') {
+                const gpsMod = NativeModules.GpsLocationModule;
+                if (gpsMod?.startWatching) {
+                  await gpsMod.startWatching().catch(() => {});
+                  // Wait briefly for initial native GPS/Fused fix
+                  for (let i = 0; i < 6 && !hasRealDeviceGpsRef.current; i++) {
+                    await new Promise(resolve => setTimeout(() => resolve(true), 500));
+                  }
+                }
+              }
               if (!hasRealDeviceGpsRef.current) {
                 Alert.alert(
                   'Waiting for Phone GPS',
-                  'Actual mobile GPS coordinates have not been acquired yet. Please ensure Location/GPS is enabled on your phone and wait for a GPS fix.'
+                  'Actual mobile GPS coordinates have not been acquired yet. Please ensure Location/GPS is turned ON and try outdoors.'
                 );
                 return;
               }

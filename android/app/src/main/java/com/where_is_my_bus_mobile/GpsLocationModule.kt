@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -78,8 +79,10 @@ class GpsLocationModule(private val reactContext: ReactApplicationContext) :
 
         val gpsEnabled = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
         val netEnabled = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+        val fusedEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+          runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
 
-        if (!gpsEnabled && !netEnabled) {
+        if (!gpsEnabled && !netEnabled && !fusedEnabled) {
           emitError("Phone Location/GPS is turned off. Please enable Location in Quick Settings.")
           promise.reject("GPS_DISABLED", "Location services are disabled.")
           return@runOnUiThread
@@ -90,13 +93,18 @@ class GpsLocationModule(private val reactContext: ReactApplicationContext) :
           runCatching { lm.removeUpdates(prev) }
         }
 
-        // Emit freshest lastKnownLocation immediately if available (within 60 seconds)
+        // Emit freshest lastKnownLocation immediately if available (within 5 minutes and <= 150m)
         val candidates = listOfNotNull(
           runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull(),
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            runCatching { lm.getLastKnownLocation(LocationManager.FUSED_PROVIDER) }.getOrNull()
+          else null,
           runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
         )
         val freshest = candidates.maxByOrNull { it.time }
-        if (freshest != null && (System.currentTimeMillis() - freshest.time) < 60_000L) {
+        if (freshest != null &&
+          (System.currentTimeMillis() - freshest.time) < 5 * 60 * 1000L &&
+          (!freshest.hasAccuracy() || freshest.accuracy <= 150f)) {
           if (freshest.provider == LocationManager.GPS_PROVIDER) {
             lastGpsFixMs = System.currentTimeMillis()
           }
@@ -108,14 +116,20 @@ class GpsLocationModule(private val reactContext: ReactApplicationContext) :
             val now = System.currentTimeMillis()
             val acc = if (location.hasAccuracy()) location.accuracy else 999f
             if (location.provider == LocationManager.GPS_PROVIDER) {
-              // Ignore only very coarse satellite fixes (> 65m)
-              if (acc > 65f) return
+              if (acc > 80f) return
               lastGpsFixMs = now
               emitLocation(location)
               return
             }
-            // Only use network provider as fallback if GPS hasn't fixed in 15s AND accuracy is reasonable
-            if (now - lastGpsFixMs > 15_000L && acc <= 60f) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+              location.provider == LocationManager.FUSED_PROVIDER) {
+              if (now - lastGpsFixMs > 6_000L && acc <= 100f) {
+                emitLocation(location)
+              }
+              return
+            }
+            // Network provider fallback when GPS hasn't fixed yet
+            if (now - lastGpsFixMs > 8_000L && acc <= 120f) {
               emitLocation(location)
             }
           }
@@ -126,14 +140,22 @@ class GpsLocationModule(private val reactContext: ReactApplicationContext) :
           override fun onProviderEnabled(provider: String) {}
 
           override fun onProviderDisabled(provider: String) {
-            if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER) &&
-                !lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+            val anyEnabled = lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+              lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ||
+              (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                lm.isProviderEnabled(LocationManager.FUSED_PROVIDER))
+            if (!anyEnabled) {
               emitError("Location/GPS was turned off.")
             }
           }
         }
 
         activeListener = listener
+        if (fusedEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          runCatching {
+            lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 2000L, 0f, listener, Looper.getMainLooper())
+          }
+        }
         if (netEnabled) {
           lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2500L, 0f, listener, Looper.getMainLooper())
         }
