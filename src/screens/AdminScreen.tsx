@@ -178,11 +178,12 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onLogout }) => {
     loadDashboard();
     loadLiveTracking(true);
     const poll = setInterval(() => {
-      loadDashboard(true);
       if (tab === 'LIVE_TRACKING') {
         loadLiveTracking(true);
+      } else {
+        loadDashboard(true);
       }
-    }, 5000);
+    }, tab === 'LIVE_TRACKING' ? 2000 : 5000);
     return () => clearInterval(poll);
   }, [loadDashboard, loadLiveTracking, tab]);
 

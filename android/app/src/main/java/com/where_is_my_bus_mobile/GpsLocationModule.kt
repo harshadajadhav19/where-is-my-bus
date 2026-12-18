@@ -116,20 +116,20 @@ class GpsLocationModule(private val reactContext: ReactApplicationContext) :
             val now = System.currentTimeMillis()
             val acc = if (location.hasAccuracy()) location.accuracy else 999f
             if (location.provider == LocationManager.GPS_PROVIDER) {
-              if (acc > 80f) return
+              if (acc > 70f) return
               lastGpsFixMs = now
               emitLocation(location)
               return
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
               location.provider == LocationManager.FUSED_PROVIDER) {
-              if (now - lastGpsFixMs > 6_000L && acc <= 100f) {
+              if (now - lastGpsFixMs > 4_000L && acc <= 75f) {
                 emitLocation(location)
               }
               return
             }
-            // Network provider fallback when GPS hasn't fixed yet
-            if (now - lastGpsFixMs > 8_000L && acc <= 120f) {
+            // Network provider fallback only when GPS/Fused hasn't fixed yet
+            if (now - lastGpsFixMs > 10_000L && acc <= 90f) {
               emitLocation(location)
             }
           }
@@ -153,14 +153,14 @@ class GpsLocationModule(private val reactContext: ReactApplicationContext) :
         activeListener = listener
         if (fusedEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
           runCatching {
-            lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 2000L, 0f, listener, Looper.getMainLooper())
+            lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
           }
         }
         if (netEnabled) {
           lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2500L, 0f, listener, Looper.getMainLooper())
         }
         if (gpsEnabled) {
-          lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 0f, listener, Looper.getMainLooper())
+          lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
         }
 
         promise.resolve(true)

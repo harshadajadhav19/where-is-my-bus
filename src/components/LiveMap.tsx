@@ -360,7 +360,7 @@ function buildMapHtml(
       if (busMarker && typeof payload.lat === 'number' && typeof payload.lng === 'number') {
         busMarker.setOpacity(payload.isActive ? 1 : 0);
         if (payload.isActive) {
-          animateMarkerTo(payload.lat, payload.lng, 900);
+          animateMarkerTo(payload.lat, payload.lng, 350);
           busMarker.setPopupContent(
             '<b>' + busLabel + '</b><br/>Speed: ' + Math.round(payload.speed || 0) + ' km/h' +
             (typeof payload.traveledKm === 'number' ? '<br/>Covered: ' + payload.traveledKm.toFixed(2) + ' km' : '')

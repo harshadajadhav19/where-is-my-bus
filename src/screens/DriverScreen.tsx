@@ -68,7 +68,7 @@ const DEFAULT_STOPS: RouteStop[] = [
 ];
 
 const MAX_TRAIL_POINTS = 300;
-const MIN_MOVEMENT_KM = 0.005; // 5m base threshold for sharp GPS fixes
+const MIN_MOVEMENT_KM = 0.0025; // 2.5m minimum movement for sharp GPS fixes
 const MAX_ACCEPTABLE_ACCURACY_M = 65; // Reject very coarse fixes (>65m)
 const HEARTBEAT_INTERVAL_MS = 10000; // Keep trip alive when stationary without drifting coordinates
 
@@ -177,20 +177,22 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         return;
       }
 
-      // Adaptive threshold: 5m for sharp GPS, up to 12m max for moderate accuracy
-      const adaptiveMeters = Math.max(MIN_MOVEMENT_KM * 1000, Math.min(12, newAccuracy * 0.35));
-      const hasDopplerMotion = newSpeed >= 2.5 && deltaMeters >= 3.5 && newAccuracy <= 35;
-      const hasBetterAccuracy = newAccuracy < lastAccuracyRef.current * 0.7 && deltaMeters >= 3;
+      // Adaptive threshold: 2.5m for sharp GPS, up to 8m for moderate accuracy
+      const adaptiveMeters = Math.max(MIN_MOVEMENT_KM * 1000, Math.min(8, newAccuracy * 0.28));
+      const hasDopplerMotion = newSpeed >= 1.2 && deltaMeters >= 2.5 && newAccuracy <= 40;
+      const hasBetterAccuracy = newAccuracy < lastAccuracyRef.current * 0.7 && deltaMeters >= 2.5;
+      // Anti-spike guard: reject single noisy low-speed jump when accuracy is poor (>25m)
+      const isNoisySpike = newSpeed < 0.8 && newAccuracy > 25 && deltaMeters < newAccuracy;
 
       let sustainedMove = false;
-      if (deltaMeters >= 4 && deltaMeters < adaptiveMeters) {
+      if (deltaMeters >= 2.5 && (deltaMeters < adaptiveMeters || isNoisySpike)) {
         const pendingDist = haversineKm(
           pendingMoveRef.current.lat,
           pendingMoveRef.current.lng,
           newLat,
           newLng
         ) * 1000;
-        if (pendingMoveRef.current.count > 0 && pendingDist <= 20) {
+        if (pendingMoveRef.current.count > 0 && pendingDist <= 18) {
           pendingMoveRef.current = {
             count: pendingMoveRef.current.count + 1,
             lat: newLat,
@@ -202,12 +204,15 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         if (pendingMoveRef.current.count >= 2) {
           sustainedMove = true;
         }
-      } else if (deltaMeters < 4) {
+      } else if (deltaMeters < 2.5) {
         pendingMoveRef.current = { count: 0, lat: newLat, lng: newLng };
       }
 
       const isGenuineMove =
-        deltaMeters >= adaptiveMeters || hasDopplerMotion || hasBetterAccuracy || sustainedMove;
+        (!isNoisySpike && deltaMeters >= adaptiveMeters) ||
+        hasDopplerMotion ||
+        hasBetterAccuracy ||
+        sustainedMove;
 
       if (isGenuineMove) {
         pendingMoveRef.current = { count: 0, lat: newLat, lng: newLng };
@@ -220,7 +225,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
           return next.length > MAX_TRAIL_POINTS ? next.slice(next.length - MAX_TRAIL_POINTS) : next;
         });
 
-        const cleanSpeed = newSpeed >= 1.5 ? Math.round(newSpeed) : 0;
+        const cleanSpeed = newSpeed >= 1.2 ? Math.round(newSpeed) : 0;
         setCoords({
           latitude: Number(newLat.toFixed(5)),
           longitude: Number(newLng.toFixed(5)),
@@ -229,7 +234,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
           lastUpdate: new Date().toLocaleTimeString()
         });
 
-        if (now - lastPostTimeRef.current >= 2000) {
+        if (now - lastPostTimeRef.current >= 1000) {
           lastPostTimeRef.current = now;
           api
             .postLocation(activeTripId, newLat, newLng, cleanSpeed, traveledKmRef.current)

@@ -55,7 +55,7 @@ export const StudentScreen: React.FC<StudentScreenProps> = ({ onLogout }) => {
 
     const pollInterval = setInterval(() => {
       loadDashboard(true);
-    }, 4000);
+    }, 2000);
 
     return () => clearInterval(pollInterval);
   }, [loadDashboard]);

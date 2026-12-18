@@ -31,7 +31,7 @@ export const ParentScreen: React.FC<ParentScreenProps> = ({ onLogout }) => {
 
     const pollInterval = setInterval(() => {
       loadDashboard();
-    }, 4000);
+    }, 2000);
 
     return () => clearInterval(pollInterval);
   }, [loadDashboard]);

@@ -32,7 +32,7 @@ export const StaffScreen: React.FC<StaffScreenProps> = ({ onLogout }) => {
 
     const pollInterval = setInterval(() => {
       loadDashboard();
-    }, 4000);
+    }, 2000);
 
     return () => clearInterval(pollInterval);
   }, [loadDashboard]);

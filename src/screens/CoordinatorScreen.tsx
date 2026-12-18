@@ -118,7 +118,7 @@ export const CoordinatorScreen: React.FC<CoordinatorScreenProps> = ({ onLogout }
     loadDashboard();
     const pollInterval = setInterval(() => {
       loadDashboard();
-    }, 4000);
+    }, 2000);
     return () => clearInterval(pollInterval);
   }, [loadDashboard]);
 
