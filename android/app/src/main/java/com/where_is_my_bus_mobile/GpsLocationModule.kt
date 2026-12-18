@@ -106,13 +106,16 @@ class GpsLocationModule(private val reactContext: ReactApplicationContext) :
         val listener = object : LocationListener {
           override fun onLocationChanged(location: Location) {
             val now = System.currentTimeMillis()
+            val acc = if (location.hasAccuracy()) location.accuracy else 999f
             if (location.provider == LocationManager.GPS_PROVIDER) {
+              // Ignore extremely noisy initial satellite fixes (> 50m)
+              if (acc > 50f) return
               lastGpsFixMs = now
               emitLocation(location)
               return
             }
-            // Prefer true satellite GPS over coarse network/cell-tower location when GPS is active
-            if (now - lastGpsFixMs > 10_000L) {
+            // Only use network provider as fallback if GPS hasn't fixed in 20s AND accuracy is reasonable
+            if (now - lastGpsFixMs > 20_000L && acc <= 45f) {
               emitLocation(location)
             }
           }

@@ -68,7 +68,9 @@ const DEFAULT_STOPS: RouteStop[] = [
 ];
 
 const MAX_TRAIL_POINTS = 300;
-const MIN_MOVEMENT_KM = 0.005; // 5m threshold to filter stationary GPS drift
+const MIN_MOVEMENT_KM = 0.012; // 12m minimum base threshold to filter stationary GPS drift
+const MAX_ACCEPTABLE_ACCURACY_M = 45; // Reject low-accuracy fixes (>45m)
+const HEARTBEAT_INTERVAL_MS = 10000; // Keep trip alive when stationary without drifting coordinates
 
 export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   const [tripActive, setTripActive] = useState(false);
@@ -141,11 +143,27 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   const recordPositionUpdate = useCallback(
     (newLat: number, newLng: number, newSpeed: number, newAccuracy: number) => {
       if (!tripActive || !gpsSharing) return;
+
+      // Reject low-accuracy GPS noise so marker never jumps on weak fixes
+      if (newAccuracy > MAX_ACCEPTABLE_ACCURACY_M) {
+        setGpsStatusNote(`Low GPS accuracy (±${Math.round(newAccuracy)}m) — holding reliable position`);
+        return;
+      }
+
       const prev = lastBroadcastPosRef.current;
       const deltaKm = haversineKm(prev.latitude, prev.longitude, newLat, newLng);
+      const deltaMeters = deltaKm * 1000;
+      const requiredMeters = Math.max(MIN_MOVEMENT_KM * 1000, Math.min(35, newAccuracy * 0.8));
+      const now = Date.now();
 
-      // Ignore tiny stationary GPS jitter (<5m) and unrealistic jumps (>5km in one tick)
-      if (deltaKm >= MIN_MOVEMENT_KM && deltaKm < 5) {
+      // Reject unrealistic teleport jumps (>5km in one tick)
+      if (deltaKm >= 5) {
+        return;
+      }
+
+      const isGenuineMove = deltaMeters >= requiredMeters;
+
+      if (isGenuineMove) {
         traveledKmRef.current = Number((traveledKmRef.current + deltaKm).toFixed(3));
         setTraveledKm(traveledKmRef.current);
         lastBroadcastPosRef.current = { latitude: newLat, longitude: newLng };
@@ -153,27 +171,47 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
           const next = [...prevTrail, { latitude: newLat, longitude: newLng }];
           return next.length > MAX_TRAIL_POINTS ? next.slice(next.length - MAX_TRAIL_POINTS) : next;
         });
-      }
 
-      setCoords({
-        latitude: Number(newLat.toFixed(5)),
-        longitude: Number(newLng.toFixed(5)),
-        speed: Math.round(newSpeed),
-        accuracy: Number(newAccuracy.toFixed(1)),
-        lastUpdate: new Date().toLocaleTimeString()
-      });
+        const cleanSpeed = newSpeed >= 2 ? Math.round(newSpeed) : 0;
+        setCoords({
+          latitude: Number(newLat.toFixed(5)),
+          longitude: Number(newLng.toFixed(5)),
+          speed: cleanSpeed,
+          accuracy: Number(newAccuracy.toFixed(1)),
+          lastUpdate: new Date().toLocaleTimeString()
+        });
 
-      const now = Date.now();
-      if (now - lastPostTimeRef.current >= 2000) {
-        lastPostTimeRef.current = now;
-        api
-          .postLocation(activeTripId, newLat, newLng, newSpeed, traveledKmRef.current)
-          .then(() => {
-            setGpsStatusNote(`Live GPS Connected (±${newAccuracy.toFixed(1)}m) • Synced`);
-          })
-          .catch(() => {
-            setGpsStatusNote('GPS acquired, retrying server sync...');
-          });
+        if (now - lastPostTimeRef.current >= 2000) {
+          lastPostTimeRef.current = now;
+          api
+            .postLocation(activeTripId, newLat, newLng, cleanSpeed, traveledKmRef.current)
+            .then(() => {
+              setGpsStatusNote(`Live GPS Moving (±${newAccuracy.toFixed(1)}m) • Synced`);
+            })
+            .catch(() => {
+              setGpsStatusNote('GPS acquired, retrying server sync...');
+            });
+        }
+      } else {
+        // Stationary: anchor marker at last reliable coordinates (speed = 0)
+        setCoords(c => ({
+          ...c,
+          speed: 0,
+          accuracy: Number(newAccuracy.toFixed(1)),
+          lastUpdate: new Date().toLocaleTimeString()
+        }));
+
+        if (now - lastPostTimeRef.current >= HEARTBEAT_INTERVAL_MS) {
+          lastPostTimeRef.current = now;
+          api
+            .postLocation(activeTripId, prev.latitude, prev.longitude, 0, traveledKmRef.current)
+            .then(() => {
+              setGpsStatusNote(`Stationary • Holding reliable GPS (±${newAccuracy.toFixed(1)}m)`);
+            })
+            .catch(() => {
+              setGpsStatusNote('Stationary • Retrying server sync...');
+            });
+        }
       }
     },
     [activeTripId, tripActive, gpsSharing]
@@ -738,7 +776,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
           distanceKm={routeProgress.distanceToDestinationKm}
           traveledKm={traveledKm}
           trailPoints={trailPoints}
-          enableDeviceGps={true}
+          enableDeviceGps={Platform.OS !== 'android'}
           showMapWhenInactive
           onDeviceGps={handleDeviceGps}
           onDeviceGpsError={handleDeviceGpsError}
