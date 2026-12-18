@@ -304,7 +304,11 @@ function buildMapHtml(
           iconSize: [34, 34],
           iconAnchor: [17, 17]
         });
-        busMarker = L.marker([currentState.lat, currentState.lng], { icon: busIcon, zIndexOffset: 1000 })
+        busMarker = L.marker([currentState.lat, currentState.lng], {
+          icon: busIcon,
+          zIndexOffset: 1000,
+          opacity: currentState.isActive ? 1 : 0
+        })
           .addTo(map)
           .bindPopup('<b>' + busLabel + '</b>');
       } catch (e) {
@@ -323,13 +327,16 @@ function buildMapHtml(
         return;
       }
       if (busMarker && typeof payload.lat === 'number' && typeof payload.lng === 'number') {
-        busMarker.setLatLng([payload.lat, payload.lng]);
-        busMarker.setPopupContent(
-          '<b>' + busLabel + '</b><br/>Speed: ' + Math.round(payload.speed || 0) + ' km/h' +
-          (typeof payload.traveledKm === 'number' ? '<br/>Covered: ' + payload.traveledKm.toFixed(2) + ' km' : '')
-        );
-        if (followBus && map) {
-          map.panTo([payload.lat, payload.lng], { animate: true });
+        busMarker.setOpacity(payload.isActive ? 1 : 0);
+        if (payload.isActive) {
+          busMarker.setLatLng([payload.lat, payload.lng]);
+          busMarker.setPopupContent(
+            '<b>' + busLabel + '</b><br/>Speed: ' + Math.round(payload.speed || 0) + ' km/h' +
+            (typeof payload.traveledKm === 'number' ? '<br/>Covered: ' + payload.traveledKm.toFixed(2) + ' km' : '')
+          );
+          if (followBus && map) {
+            map.panTo([payload.lat, payload.lng], { animate: true });
+          }
         }
       }
       if (trailPolyline && Array.isArray(payload.trail)) {
@@ -698,7 +705,9 @@ export const LiveMap: React.FC<LiveMapProps> = ({
       {showLiveMap && (
         <View style={styles.telemetryBar}>
           <Text style={styles.telemetryText}>
-            GPS: {currentLat.toFixed(5)}°N, {currentLng.toFixed(5)}°E
+            {isTripActive
+              ? `GPS: ${currentLat.toFixed(5)}°N, ${currentLng.toFixed(5)}°E`
+              : 'GPS: Waiting for active trip'}
           </Text>
           <Text style={styles.telemetrySub}>
             {isTripActive

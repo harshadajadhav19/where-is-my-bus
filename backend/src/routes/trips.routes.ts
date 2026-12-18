@@ -445,8 +445,7 @@ router.get('/latest/:busId', authenticate, (req: AuthenticatedRequest, res: Resp
   if (
     !activeTrip ||
     activeTrip.current_lat == null ||
-    activeTrip.current_lng == null ||
-    !isTripLocationFresh(activeTrip.last_updated)
+    activeTrip.current_lng == null
   ) {
     return res.json({
       success: true,

@@ -2166,8 +2166,7 @@ router.get('/live-tracking', (_req: AuthenticatedRequest, res: Response) => {
     const isLive = Boolean(
       rawActiveTrip &&
         rawActiveTrip.current_lat != null &&
-        rawActiveTrip.current_lng != null &&
-        isTripLocationFresh(rawActiveTrip.last_updated)
+        rawActiveTrip.current_lng != null
     );
     const activeTrip = isLive ? rawActiveTrip : null;
     const refTrip = activeTrip;
