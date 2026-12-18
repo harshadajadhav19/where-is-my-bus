@@ -68,8 +68,8 @@ const DEFAULT_STOPS: RouteStop[] = [
 ];
 
 const MAX_TRAIL_POINTS = 300;
-const MIN_MOVEMENT_KM = 0.012; // 12m minimum base threshold to filter stationary GPS drift
-const MAX_ACCEPTABLE_ACCURACY_M = 45; // Reject low-accuracy fixes (>45m)
+const MIN_MOVEMENT_KM = 0.005; // 5m base threshold for sharp GPS fixes
+const MAX_ACCEPTABLE_ACCURACY_M = 65; // Reject very coarse fixes (>65m)
 const HEARTBEAT_INTERVAL_MS = 10000; // Keep trip alive when stationary without drifting coordinates
 
 export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
@@ -107,6 +107,12 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   const traveledKmRef = useRef<number>(0);
   const hasRealDeviceGpsRef = useRef<boolean>(false);
   const lastPostTimeRef = useRef<number>(0);
+  const lastAccuracyRef = useRef<number>(999);
+  const pendingMoveRef = useRef<{ count: number; lat: number; lng: number }>({
+    count: 0,
+    lat: 0,
+    lng: 0
+  });
   const tripActiveRef = useRef<boolean>(false);
   tripActiveRef.current = tripActive;
 
@@ -144,7 +150,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
     (newLat: number, newLng: number, newSpeed: number, newAccuracy: number) => {
       if (!tripActive || !gpsSharing) return;
 
-      // Reject low-accuracy GPS noise so marker never jumps on weak fixes
+      // Reject very coarse GPS noise so marker never jumps on weak fixes
       if (newAccuracy > MAX_ACCEPTABLE_ACCURACY_M) {
         setGpsStatusNote(`Low GPS accuracy (±${Math.round(newAccuracy)}m) — holding reliable position`);
         return;
@@ -153,7 +159,6 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
       const prev = lastBroadcastPosRef.current;
       const deltaKm = haversineKm(prev.latitude, prev.longitude, newLat, newLng);
       const deltaMeters = deltaKm * 1000;
-      const requiredMeters = Math.max(MIN_MOVEMENT_KM * 1000, Math.min(35, newAccuracy * 0.8));
       const now = Date.now();
 
       // Reject unrealistic teleport jumps (>5km in one tick)
@@ -161,9 +166,41 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         return;
       }
 
-      const isGenuineMove = deltaMeters >= requiredMeters;
+      // Adaptive threshold: 5m for sharp GPS, up to 12m max for moderate accuracy
+      const adaptiveMeters = Math.max(MIN_MOVEMENT_KM * 1000, Math.min(12, newAccuracy * 0.35));
+      const hasDopplerMotion = newSpeed >= 2.5 && deltaMeters >= 3.5 && newAccuracy <= 35;
+      const hasBetterAccuracy = newAccuracy < lastAccuracyRef.current * 0.7 && deltaMeters >= 3;
+
+      let sustainedMove = false;
+      if (deltaMeters >= 4 && deltaMeters < adaptiveMeters) {
+        const pendingDist = haversineKm(
+          pendingMoveRef.current.lat,
+          pendingMoveRef.current.lng,
+          newLat,
+          newLng
+        ) * 1000;
+        if (pendingMoveRef.current.count > 0 && pendingDist <= 20) {
+          pendingMoveRef.current = {
+            count: pendingMoveRef.current.count + 1,
+            lat: newLat,
+            lng: newLng
+          };
+        } else {
+          pendingMoveRef.current = { count: 1, lat: newLat, lng: newLng };
+        }
+        if (pendingMoveRef.current.count >= 2) {
+          sustainedMove = true;
+        }
+      } else if (deltaMeters < 4) {
+        pendingMoveRef.current = { count: 0, lat: newLat, lng: newLng };
+      }
+
+      const isGenuineMove =
+        deltaMeters >= adaptiveMeters || hasDopplerMotion || hasBetterAccuracy || sustainedMove;
 
       if (isGenuineMove) {
+        pendingMoveRef.current = { count: 0, lat: newLat, lng: newLng };
+        lastAccuracyRef.current = newAccuracy;
         traveledKmRef.current = Number((traveledKmRef.current + deltaKm).toFixed(3));
         setTraveledKm(traveledKmRef.current);
         lastBroadcastPosRef.current = { latitude: newLat, longitude: newLng };
@@ -172,7 +209,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
           return next.length > MAX_TRAIL_POINTS ? next.slice(next.length - MAX_TRAIL_POINTS) : next;
         });
 
-        const cleanSpeed = newSpeed >= 2 ? Math.round(newSpeed) : 0;
+        const cleanSpeed = newSpeed >= 1.5 ? Math.round(newSpeed) : 0;
         setCoords({
           latitude: Number(newLat.toFixed(5)),
           longitude: Number(newLng.toFixed(5)),

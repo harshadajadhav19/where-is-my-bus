@@ -331,8 +331,8 @@ function buildMapHtml(
       var startLng = start.lng;
       var dLat = targetLat - startLat;
       var dLng = targetLng - startLng;
-      // Snap immediately if stationary (< ~2m) or large jump (> ~2km)
-      if ((Math.abs(dLat) < 0.00002 && Math.abs(dLng) < 0.00002) || Math.abs(dLat) > 0.02 || Math.abs(dLng) > 0.02) {
+      // Snap immediately if stationary (< ~1m) or large jump (> ~2km)
+      if ((Math.abs(dLat) < 0.00001 && Math.abs(dLng) < 0.00001) || Math.abs(dLat) > 0.02 || Math.abs(dLng) > 0.02) {
         busMarker.setLatLng([targetLat, targetLng]);
         return;
       }
