@@ -247,10 +247,25 @@ function buildMapHtml(
     if (!useFallback) {
       try {
         map = L.map('map', { zoomControl: true }).setView([currentState.lat, currentState.lng], 13);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        var tileErrCount = 0;
+        var osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
           maxZoom: 19,
           attribution: '© OpenStreetMap'
-        }).addTo(map);
+        });
+        osmLayer.on('tileerror', function() {
+          tileErrCount += 1;
+          if (tileErrCount >= 4 && !useFallback) {
+            useFallback = true;
+            drawFallback();
+            if (window.ReactNativeWebView) {
+              window.ReactNativeWebView.postMessage(JSON.stringify({
+                type: 'MAP_TILE_ERROR',
+                message: 'Map tiles unavailable — switched to offline route view.'
+              }));
+            }
+          }
+        });
+        osmLayer.addTo(map);
 
         map.on('dragstart', function() { followBus = false; });
 
@@ -412,6 +427,7 @@ export const LiveMap: React.FC<LiveMapProps> = ({
 }) => {
   const [mapMode, setMapMode] = useState<'MAP' | 'ROUTE'>('MAP');
   const [webViewLoaded, setWebViewLoaded] = useState(false);
+  const [mapNotice, setMapNotice] = useState<string | null>(null);
   const webViewRef = useRef<WebViewHandle | null>(null);
 
   const isTripActive = Boolean(activeTrip && activeTrip.status === 'ACTIVE');
@@ -475,6 +491,8 @@ export const LiveMap: React.FC<LiveMapProps> = ({
         });
       } else if (msg.type === 'GPS_ERROR' && onDeviceGpsError) {
         onDeviceGpsError(msg.message || 'GPS unavailable');
+      } else if (msg.type === 'MAP_TILE_ERROR') {
+        setMapNotice(msg.message || 'Map tiles unavailable — offline route view');
       }
     } catch {
       // Ignore malformed messages
@@ -586,16 +604,37 @@ export const LiveMap: React.FC<LiveMapProps> = ({
               <MapWebView
                 ref={webViewRef}
                 originWhitelist={['*']}
-                source={{ html: mapHtml, baseUrl: 'https://localhost' }}
+                source={{ html: mapHtml, baseUrl: 'https://where-is-my-bus-hdk2.onrender.com' }}
+                userAgent="WhereIsMyBus-SGI/1.0 (Android; ReactNativeWebView)"
+                mixedContentMode="compatibility"
                 javaScriptEnabled
                 domStorageEnabled
                 geolocationEnabled
                 nestedScrollEnabled
-                onLoadStart={() => setWebViewLoaded(false)}
+                onLoadStart={() => {
+                  setWebViewLoaded(false);
+                  setMapNotice(null);
+                }}
                 onLoadEnd={() => setWebViewLoaded(true)}
+                onError={() => setMapNotice('Unable to load map view. Check internet connection.')}
+                onHttpError={e => {
+                  if (e?.nativeEvent?.statusCode >= 400) {
+                    setMapNotice('Map server returned an error. Showing offline route view.');
+                  }
+                }}
                 onMessage={handleWebViewMessage}
                 style={styles.webView}
               />
+              {!webViewLoaded && (
+                <View style={styles.mapLoadingOverlay}>
+                  <Text style={styles.mapLoadingText}>Loading OpenStreetMap...</Text>
+                </View>
+              )}
+              {mapNotice ? (
+                <View style={styles.mapNoticeBar}>
+                  <Text style={styles.mapNoticeText}>{mapNotice}</Text>
+                </View>
+              ) : null}
               <TouchableOpacity style={styles.centerBtn} onPress={handleCenterBus} activeOpacity={0.85}>
                 <Text style={styles.centerBtnText}>🎯 Center Bus</Text>
               </TouchableOpacity>
@@ -806,6 +845,37 @@ const styles = StyleSheet.create({
   webView: {
     flex: 1,
     backgroundColor: '#EEF2F6'
+  },
+  mapLoadingOverlay: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: COLORS.border
+  },
+  mapLoadingText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.textMuted
+  },
+  mapNoticeBar: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    right: 10,
+    backgroundColor: 'rgba(198,40,40,0.9)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6
+  },
+  mapNoticeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.white
   },
   centerBtn: {
     position: 'absolute',

@@ -22,6 +22,10 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
 
   useEffect(() => {
+    api.warmup();
+  }, []);
+
+  useEffect(() => {
     if (!currentUser) return;
     let cleanup: (() => void) | undefined;
     initFcmForLoggedInUser().then(unsub => {

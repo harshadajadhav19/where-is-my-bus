@@ -166,7 +166,14 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
       const now = Date.now();
       if (now - lastPostTimeRef.current >= 2000) {
         lastPostTimeRef.current = now;
-        api.postLocation(activeTripId, newLat, newLng, newSpeed, traveledKmRef.current).catch(() => {});
+        api
+          .postLocation(activeTripId, newLat, newLng, newSpeed, traveledKmRef.current)
+          .then(() => {
+            setGpsStatusNote(`Live GPS Connected (±${newAccuracy.toFixed(1)}m) • Synced`);
+          })
+          .catch(() => {
+            setGpsStatusNote('GPS acquired, retrying server sync...');
+          });
       }
     },
     [activeTripId, tripActive, gpsSharing]

@@ -231,6 +231,10 @@ class ApiService {
     return this.post('/auth/logout', {}).catch(() => null);
   }
 
+  async warmup() {
+    return this.request('/health').catch(() => null);
+  }
+
   async getPublicBusesAndRoutes(routeId?: number) {
     return this.request(routeId ? `/buses/public?routeId=${routeId}` : '/buses/public');
   }
