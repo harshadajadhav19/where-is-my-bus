@@ -319,6 +319,37 @@ function buildMapHtml(
       drawFallback();
     }
 
+    var animFrameId = null;
+    function animateMarkerTo(targetLat, targetLng, durationMs) {
+      if (!busMarker) return;
+      if (animFrameId) {
+        cancelAnimationFrame(animFrameId);
+        animFrameId = null;
+      }
+      var start = busMarker.getLatLng();
+      var startLat = start.lat;
+      var startLng = start.lng;
+      var dLat = targetLat - startLat;
+      var dLng = targetLng - startLng;
+      // Snap immediately if first fix or large jump (> ~2km)
+      if ((Math.abs(dLat) < 1e-6 && Math.abs(dLng) < 1e-6) || Math.abs(dLat) > 0.02 || Math.abs(dLng) > 0.02) {
+        busMarker.setLatLng([targetLat, targetLng]);
+        return;
+      }
+      var startTs = performance.now();
+      function step(now) {
+        var t = Math.min(1, (now - startTs) / durationMs);
+        var eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        busMarker.setLatLng([startLat + dLat * eased, startLng + dLng * eased]);
+        if (t < 1) {
+          animFrameId = requestAnimationFrame(step);
+        } else {
+          animFrameId = null;
+        }
+      }
+      animFrameId = requestAnimationFrame(step);
+    }
+
     window.updateBusPosition = function(payload) {
       if (!payload) return;
       currentState = Object.assign({}, currentState, payload);
@@ -329,7 +360,7 @@ function buildMapHtml(
       if (busMarker && typeof payload.lat === 'number' && typeof payload.lng === 'number') {
         busMarker.setOpacity(payload.isActive ? 1 : 0);
         if (payload.isActive) {
-          busMarker.setLatLng([payload.lat, payload.lng]);
+          animateMarkerTo(payload.lat, payload.lng, 900);
           busMarker.setPopupContent(
             '<b>' + busLabel + '</b><br/>Speed: ' + Math.round(payload.speed || 0) + ' km/h' +
             (typeof payload.traveledKm === 'number' ? '<br/>Covered: ' + payload.traveledKm.toFixed(2) + ' km' : '')
@@ -713,10 +744,12 @@ export const LiveMap: React.FC<LiveMapProps> = ({
             {isTripActive
               ? `${activeTrip?.controller_role || 'DRIVER'}${
                   activeTrip?.last_updated
-                    ? ` • ${(() => {
+                    ? (() => {
                         const d = new Date(activeTrip.last_updated);
-                        return isNaN(d.getTime()) ? activeTrip.last_updated : d.toLocaleTimeString();
-                      })()}`
+                        if (isNaN(d.getTime())) return ` • ${activeTrip.last_updated}`;
+                        const stale = Date.now() - d.getTime() > 30000;
+                        return ` • ${d.toLocaleTimeString()}${stale ? ' (Reconnecting...)' : ''}`;
+                      })()
                     : ''
                 }`
               : 'Ready to start'}
