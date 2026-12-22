@@ -1633,6 +1633,44 @@ function handleGetAudit(_req: AuthenticatedRequest, res: Response) {
 router.get('/audit', handleGetAudit);
 router.get('/audit-logs', handleGetAudit);
 
+// Helper: Safely block or complete an active trip before driver reassignment / bus deallocation
+function resolveActiveTripBeforeBusChange(
+  busId: number,
+  adminId: number,
+  forceEnd: boolean,
+  ip: string | undefined,
+  actionContext: string
+): { blocked: boolean; status?: number; message?: string; closedTripId?: number } {
+  const activeTrip = dataStore.trips.find(t => t.bus_id === busId && t.status === 'ACTIVE');
+  if (!activeTrip) return { blocked: false };
+
+  if (!forceEnd) {
+    return {
+      blocked: true,
+      status: 409,
+      message: `This bus has an ACTIVE trip (Trip #${activeTrip.id}, controller_role=${activeTrip.controller_role}, controller_user_id=${activeTrip.controller_user_id}). Confirm closing the previous trip before ${actionContext}.`
+    };
+  }
+
+  // Safely complete the old trip while preserving original controller_user_id and tripLocationHistory
+  activeTrip.status = 'COMPLETED';
+  activeTrip.end_time = new Date().toISOString();
+  activeTrip.end_lat = activeTrip.current_lat ?? activeTrip.end_lat ?? null;
+  activeTrip.end_lng = activeTrip.current_lng ?? activeTrip.end_lng ?? null;
+  activeTrip.last_updated = new Date().toISOString();
+
+  logAudit({
+    actor_user_id: adminId,
+    action: 'ADMIN_CLOSED_ACTIVE_TRIP',
+    target_type: 'TRIP',
+    target_id: activeTrip.id,
+    details: `Admin closed active Trip #${activeTrip.id} (preserved controller_user_id=${activeTrip.controller_user_id}) during ${actionContext}.`,
+    ip_address: ip
+  });
+
+  return { blocked: false, closedTripId: activeTrip.id };
+}
+
 // POST /api/admin/buses/:id/change-driver
 router.post('/buses/:id/change-driver', (req: AuthenticatedRequest, res: Response) => {
   const admin = req.user!;
@@ -1640,13 +1678,31 @@ router.post('/buses/:id/change-driver', (req: AuthenticatedRequest, res: Respons
   const bus = dataStore.buses.find(b => b.id === busId);
   if (!bus) return res.status(404).json({ success: false, message: 'Bus not found.' });
 
-  const { driver_user_id } = req.body;
+  const { driver_user_id, force_end_active_trip } = req.body;
   const newDriverId = driver_user_id ? Number(driver_user_id) : null;
 
   if (newDriverId) {
     const check = validateDriverAssignment(newDriverId, bus.id);
     if (!check.valid) {
       return res.status(check.status || 400).json({ success: false, message: check.error });
+    }
+  }
+
+  // Only block/close if changing to a different driver (or unassigning) while an active trip exists
+  if (bus.driver_user_id !== newDriverId) {
+    const tripGuard = resolveActiveTripBeforeBusChange(
+      bus.id,
+      admin.id,
+      Boolean(force_end_active_trip),
+      req.ip,
+      'driver reassignment'
+    );
+    if (tripGuard.blocked) {
+      return res.status(tripGuard.status || 409).json({
+        success: false,
+        code: 'ACTIVE_TRIP_EXISTS',
+        message: tripGuard.message
+      });
     }
   }
 
@@ -2137,6 +2193,21 @@ router.post('/buses/:id/deallocate', (req: AuthenticatedRequest, res: Response) 
   const bus = dataStore.buses.find(b => b.id === busId);
   if (!bus) return res.status(404).json({ success: false, message: 'Bus not found.' });
 
+  const tripGuard = resolveActiveTripBeforeBusChange(
+    bus.id,
+    admin.id,
+    Boolean(req.body?.force_end_active_trip),
+    req.ip,
+    'bus deallocation'
+  );
+  if (tripGuard.blocked) {
+    return res.status(tripGuard.status || 409).json({
+      success: false,
+      code: 'ACTIVE_TRIP_EXISTS',
+      message: tripGuard.message
+    });
+  }
+
   bus.route_id = null;
   assignDriverToBus(bus, null);
   assignCoordinatorToBus(bus, null);
@@ -2155,6 +2226,38 @@ router.post('/buses/:id/deallocate', (req: AuthenticatedRequest, res: Response) 
     success: true,
     message: `Bus ${bus.bus_number} deallocated and is now available.`,
     data: enrichBus(bus)
+  });
+});
+
+// POST /api/admin/trips/:tripId/close-orphaned — Secure Admin recovery for an orphaned active trip
+router.post('/trips/:tripId/close-orphaned', (req: AuthenticatedRequest, res: Response) => {
+  const admin = req.user!;
+  const tripId = Number(req.params.tripId);
+  const trip = dataStore.trips.find(t => t.id === tripId && t.status === 'ACTIVE');
+  if (!trip) {
+    return res.status(404).json({ success: false, message: 'Active trip not found.' });
+  }
+
+  trip.status = 'COMPLETED';
+  trip.end_time = new Date().toISOString();
+  trip.end_lat = trip.current_lat ?? trip.end_lat ?? null;
+  trip.end_lng = trip.current_lng ?? trip.end_lng ?? null;
+  trip.last_updated = new Date().toISOString();
+
+  logAudit({
+    actor_user_id: admin.id,
+    action: 'ADMIN_RECOVER_ORPHANED_TRIP',
+    target_type: 'TRIP',
+    target_id: trip.id,
+    details: `Admin recovered/completed active Trip #${trip.id} on Bus #${trip.bus_id} (preserved controller_user_id=${trip.controller_user_id}).`,
+    ip_address: req.ip
+  });
+
+  dataStore.saveToDisk();
+  return res.json({
+    success: true,
+    message: `Trip #${trip.id} safely completed while preserving trip history.`,
+    trip
   });
 });
 

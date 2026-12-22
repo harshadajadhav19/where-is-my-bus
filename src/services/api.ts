@@ -466,8 +466,15 @@ class ApiService {
     return this.request(`/admin/routes/${id}`, { method: 'DELETE' });
   }
 
-  async changeBusDriver(busId: number, driverUserId: number | null) {
-    return this.post(`/admin/buses/${busId}/change-driver`, { driver_user_id: driverUserId });
+  async changeBusDriver(
+    busId: number,
+    driverUserId: number | null,
+    forceEndActiveTrip: boolean = false
+  ) {
+    return this.post(`/admin/buses/${busId}/change-driver`, {
+      driver_user_id: driverUserId,
+      force_end_active_trip: forceEndActiveTrip
+    });
   }
 
   async changeBusCoordinator(busId: number, coordinatorUserId: number | null) {
@@ -487,8 +494,14 @@ class ApiService {
     return this.post(`/admin/buses/${busId}/allocate`, data);
   }
 
-  async deallocateBus(busId: number) {
-    return this.post(`/admin/buses/${busId}/deallocate`, {});
+  async deallocateBus(busId: number, forceEndActiveTrip: boolean = false) {
+    return this.post(`/admin/buses/${busId}/deallocate`, {
+      force_end_active_trip: forceEndActiveTrip
+    });
+  }
+
+  async closeOrphanedTrip(tripId: number) {
+    return this.post(`/admin/trips/${tripId}/close-orphaned`, {});
   }
 
   async getAssignedBusesReport() {

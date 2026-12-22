@@ -463,7 +463,31 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onLogout }) => {
               await loadDashboard(true);
               Alert.alert('Deallocated', res?.message || 'Bus is now unallocated and available.');
             } catch (err: any) {
-              Alert.alert('Error', err?.message || 'Could not deallocate bus.');
+              const msg = String(err?.message || '');
+              if (msg.includes('ACTIVE trip')) {
+                Alert.alert(
+                  'Active Trip Running',
+                  `${msg}\n\nDo you want to safely close the previous trip and proceed with deallocation?`,
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Close Trip & Deallocate',
+                      style: 'destructive',
+                      onPress: async () => {
+                        try {
+                          const res = await api.deallocateBus(bus.id, true);
+                          await loadDashboard(true);
+                          Alert.alert('Deallocated', res?.message || 'Previous trip closed and bus deallocated.');
+                        } catch (e2: any) {
+                          Alert.alert('Error', e2?.message || 'Could not deallocate bus.');
+                        }
+                      }
+                    }
+                  ]
+                );
+                return;
+              }
+              Alert.alert('Error', msg || 'Could not deallocate bus.');
             }
           }
         }
@@ -595,7 +619,34 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onLogout }) => {
       await loadDashboard(true);
       Alert.alert('Driver Updated', res?.message || 'Driver assignment saved.');
     } catch (err: any) {
-      Alert.alert('Assignment Conflict', err?.message || 'Could not assign driver.');
+      const msg = String(err?.message || '');
+      if (msg.includes('ACTIVE trip')) {
+        const targetBusId = driverModalBus.id;
+        const targetDriverId = selectedDriverId;
+        Alert.alert(
+          'Active Trip Running',
+          `${msg}\n\nDo you want to safely close the previous trip (preserving its history & controller) and reassign the driver?`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Close Trip & Reassign',
+              style: 'destructive',
+              onPress: async () => {
+                try {
+                  const res = await api.changeBusDriver(targetBusId, targetDriverId, true);
+                  setDriverModalBus(null);
+                  await loadDashboard(true);
+                  Alert.alert('Driver Updated', res?.message || 'Previous trip closed and driver reassigned.');
+                } catch (e2: any) {
+                  Alert.alert('Assignment Conflict', e2?.message || 'Could not assign driver.');
+                }
+              }
+            }
+          ]
+        );
+        return;
+      }
+      Alert.alert('Assignment Conflict', msg || 'Could not assign driver.');
     }
   };
 
@@ -1224,6 +1275,40 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({ onLogout }) => {
                               <Text style={styles.detailLine}>
                                 • Remaining Distance: {selected.remainingDistanceKm != null ? `${selected.remainingDistanceKm} km` : 'N/A'} • ETA to Drop: {selected.etaToDestinationMins != null ? `~${selected.etaToDestinationMins} mins` : 'N/A'}
                               </Text>
+                              {refTrip.controller_role === 'DRIVER' &&
+                                selected.bus.driver_user_id &&
+                                refTrip.controller_user_id &&
+                                refTrip.controller_user_id !== selected.bus.driver_user_id && (
+                                  <TouchableOpacity
+                                    style={[styles.rejectBtn, { marginTop: 8, alignSelf: 'flex-start', paddingHorizontal: 12 }]}
+                                    onPress={() => {
+                                      Alert.alert(
+                                        'Recover Orphaned Trip',
+                                        `Trip #${refTrip.id} was started by previous driver (User #${refTrip.controller_user_id}), while Bus ${selected.bus.bus_number} is now assigned to ${selected.bus.driver_name}. Close this orphaned trip so ${selected.bus.driver_name} can start a fresh trip?`,
+                                        [
+                                          { text: 'Cancel', style: 'cancel' },
+                                          {
+                                            text: 'Close Orphaned Trip',
+                                            style: 'destructive',
+                                            onPress: async () => {
+                                              try {
+                                                const res = await api.closeOrphanedTrip(refTrip.id);
+                                                await loadLiveTracking();
+                                                Alert.alert('Recovered', res?.message || 'Orphaned trip closed.');
+                                              } catch (e: any) {
+                                                Alert.alert('Error', e?.message || 'Could not recover trip.');
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      );
+                                    }}
+                                  >
+                                    <Text style={styles.btnText}>
+                                      ⚠️ Recover Orphaned Trip (#{refTrip.id})
+                                    </Text>
+                                  </TouchableOpacity>
+                                )}
                             </>
                           ) : (
                             <Text style={styles.cardMeta}>

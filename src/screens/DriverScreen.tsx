@@ -82,6 +82,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   const [breakdowns, setBreakdowns] = useState<BreakdownReport[]>([]);
   const [driverDash, setDriverDash] = useState<any>(null);
   const [activeTripId, setActiveTripId] = useState<number | undefined>(undefined);
+  const [foreignTripActive, setForeignTripActive] = useState(false);
   const [tripBusy, setTripBusy] = useState(false);
   const [rosterAsc, setRosterAsc] = useState(true);
   const [rosterSearch, setRosterSearch] = useState('');
@@ -273,14 +274,25 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         if (res.data.activeTrip) {
           setActiveTripId(res.data.activeTrip.id);
           const isActive = res.data.activeTrip.status === 'ACTIVE';
-          const isDriverController =
-            !res.data.activeTrip.controller_role || res.data.activeTrip.controller_role === 'DRIVER';
-          setTripActive(isActive && isDriverController);
-          if (isActive && isDriverController && !tripActiveRef.current) {
+          const myUserId = res.data.driver?.id ?? api.getCurrentUser()?.id;
+          const tripControllerId = res.data.activeTrip.controller_user_id;
+          const isOwnDriverTrip =
+            res.data.activeTrip.controller_role === 'DRIVER' &&
+            Boolean(myUserId) &&
+            tripControllerId === myUserId;
+
+          setTripActive(isActive && isOwnDriverTrip);
+          setForeignTripActive(isActive && !isOwnDriverTrip);
+
+          if (isActive && isOwnDriverTrip && !tripActiveRef.current) {
             setGpsSharing(true);
-          } else if (isActive && !isDriverController) {
+          } else if (isActive && !isOwnDriverTrip) {
             setGpsSharing(false);
-            setGpsStatusNote('Substitute trip active under Coordinator control.');
+            setGpsStatusNote(
+              res.data.activeTrip.controller_role === 'COORDINATOR'
+                ? 'Substitute trip active under Coordinator control.'
+                : 'This bus has an active trip started by its previous controller. Please contact Admin.'
+            );
           }
           if (
             res.data.activeTrip.current_lat &&
@@ -301,6 +313,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         } else {
           setActiveTripId(undefined);
           setTripActive(false);
+          setForeignTripActive(false);
         }
       }
     } catch {
@@ -440,6 +453,13 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
 
   const handleStartTrip = async () => {
     if (tripBusy) return;
+    if (foreignTripActive) {
+      Alert.alert(
+        'Active Trip Exists',
+        'This bus has an active trip started by its previous controller. Please contact Admin.'
+      );
+      return;
+    }
     if (!driverDash?.bus?.id) {
       Alert.alert('No Bus Allocated', 'You can start a trip only after Admin allocates a bus to you.');
       return;
@@ -498,11 +518,9 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
                 const msg = String(err?.message || '');
                 if (msg.toLowerCase().includes('already actively running')) {
                   await loadDriverDashboard();
-                  setTripActive(true);
-                  setGpsSharing(true);
                   Alert.alert(
-                    'Active Trip Resumed',
-                    'A trip was already active on this bus. Synced with server and resumed live GPS tracking.'
+                    'Active Trip Exists',
+                    'A trip is already active on this bus. Please contact Admin if it was started by a previous controller.'
                   );
                   return;
                 }
@@ -879,6 +897,11 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
               <Text style={styles.btnIcon}>⏹️</Text>
               <Text style={styles.endTripBtnText}>END TRIP (COMPLETE COMMUTE)</Text>
             </TouchableOpacity>
+          ) : foreignTripActive ? (
+            <View style={[styles.startTripBtn, { backgroundColor: '#757575', opacity: 0.85 }]}>
+              <Text style={styles.btnIcon}>🔒</Text>
+              <Text style={styles.startTripBtnText}>ACTIVE TRIP OWNED BY PREVIOUS CONTROLLER</Text>
+            </View>
           ) : (
             <TouchableOpacity
               style={[styles.startTripBtn, tripBusy && { opacity: 0.6 }]}
