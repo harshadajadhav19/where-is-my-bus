@@ -249,12 +249,14 @@ function buildMapHtml(
         map = L.map('map', { zoomControl: true }).setView([currentState.lat, currentState.lng], 13);
         var tileErrCount = 0;
         var osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxNativeZoom: 18,
           maxZoom: 19,
+          detectRetina: false,
           attribution: '© OpenStreetMap'
         });
         osmLayer.on('tileerror', function() {
           tileErrCount += 1;
-          if (tileErrCount >= 4 && !useFallback) {
+          if (tileErrCount >= 12 && !useFallback) {
             useFallback = true;
             drawFallback();
             if (window.ReactNativeWebView) {
@@ -378,7 +380,7 @@ function buildMapHtml(
     window.centerOnBus = function() {
       followBus = true;
       if (map && currentState) {
-        map.setView([currentState.lat, currentState.lng], 15, { animate: true });
+        map.setView([currentState.lat, currentState.lng], 16, { animate: true });
       }
     };
 

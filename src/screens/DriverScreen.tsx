@@ -68,8 +68,8 @@ const DEFAULT_STOPS: RouteStop[] = [
 ];
 
 const MAX_TRAIL_POINTS = 300;
-const MIN_MOVEMENT_KM = 0.0025; // 2.5m minimum movement for sharp GPS fixes
-const MAX_ACCEPTABLE_ACCURACY_M = 65; // Reject very coarse fixes (>65m)
+const MIN_MOVEMENT_KM = 0.002; // 2m minimum movement to ignore micro-jitter while following real movement
+const MAX_ACCEPTABLE_ACCURACY_M = 55; // Reject very coarse fixes (>55m)
 const HEARTBEAT_INTERVAL_MS = 10000; // Keep trip alive when stationary without drifting coordinates
 
 export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
@@ -107,12 +107,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   const traveledKmRef = useRef<number>(0);
   const hasRealDeviceGpsRef = useRef<boolean>(false);
   const lastPostTimeRef = useRef<number>(0);
-  const lastAccuracyRef = useRef<number>(999);
-  const pendingMoveRef = useRef<{ count: number; lat: number; lng: number }>({
-    count: 0,
-    lat: 0,
-    lng: 0
-  });
+  const latestDeviceGpsRef = useRef<DeviceGpsReading | null>(null);
   const tripActiveRef = useRef<boolean>(false);
   tripActiveRef.current = tripActive;
 
@@ -177,61 +172,26 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         return;
       }
 
-      // Adaptive threshold: 2.5m for sharp GPS, up to 8m for moderate accuracy
-      const adaptiveMeters = Math.max(MIN_MOVEMENT_KM * 1000, Math.min(8, newAccuracy * 0.28));
-      const hasDopplerMotion = newSpeed >= 1.2 && deltaMeters >= 2.5 && newAccuracy <= 40;
-      const hasBetterAccuracy = newAccuracy < lastAccuracyRef.current * 0.7 && deltaMeters >= 2.5;
-      // Anti-spike guard: reject single noisy low-speed jump when accuracy is poor (>25m)
-      const isNoisySpike = newSpeed < 0.8 && newAccuracy > 25 && deltaMeters < newAccuracy;
-
-      let sustainedMove = false;
-      if (deltaMeters >= 2.5 && (deltaMeters < adaptiveMeters || isNoisySpike)) {
-        const pendingDist = haversineKm(
-          pendingMoveRef.current.lat,
-          pendingMoveRef.current.lng,
-          newLat,
-          newLng
-        ) * 1000;
-        if (pendingMoveRef.current.count > 0 && pendingDist <= 18) {
-          pendingMoveRef.current = {
-            count: pendingMoveRef.current.count + 1,
-            lat: newLat,
-            lng: newLng
-          };
-        } else {
-          pendingMoveRef.current = { count: 1, lat: newLat, lng: newLng };
-        }
-        if (pendingMoveRef.current.count >= 2) {
-          sustainedMove = true;
-        }
-      } else if (deltaMeters < 2.5) {
-        pendingMoveRef.current = { count: 0, lat: newLat, lng: newLng };
-      }
-
-      const isGenuineMove =
-        (!isNoisySpike && deltaMeters >= adaptiveMeters) ||
-        hasDopplerMotion ||
-        hasBetterAccuracy ||
-        sustainedMove;
+      const isGenuineMove = deltaMeters >= MIN_MOVEMENT_KM * 1000 || newSpeed >= 1.2;
 
       if (isGenuineMove) {
-        pendingMoveRef.current = { count: 0, lat: newLat, lng: newLng };
-        lastAccuracyRef.current = newAccuracy;
-        traveledKmRef.current = Number((traveledKmRef.current + deltaKm).toFixed(3));
-        setTraveledKm(traveledKmRef.current);
-        lastBroadcastPosRef.current = { latitude: newLat, longitude: newLng };
-        setTrailPoints(prevTrail => {
-          const next = [...prevTrail, { latitude: newLat, longitude: newLng }];
-          return next.length > MAX_TRAIL_POINTS ? next.slice(next.length - MAX_TRAIL_POINTS) : next;
-        });
+        if (deltaMeters >= MIN_MOVEMENT_KM * 1000) {
+          traveledKmRef.current = Number((traveledKmRef.current + deltaKm).toFixed(3));
+          setTraveledKm(traveledKmRef.current);
+          lastBroadcastPosRef.current = { latitude: newLat, longitude: newLng };
+          setTrailPoints(prevTrail => {
+            const next = [...prevTrail, { latitude: newLat, longitude: newLng }];
+            return next.length > MAX_TRAIL_POINTS ? next.slice(next.length - MAX_TRAIL_POINTS) : next;
+          });
+        }
 
         const cleanSpeed = newSpeed >= 1.2 ? Math.round(newSpeed) : 0;
         setCoords({
-          latitude: Number(newLat.toFixed(5)),
-          longitude: Number(newLng.toFixed(5)),
+          latitude: Number(newLat.toFixed(6)),
+          longitude: Number(newLng.toFixed(6)),
           speed: cleanSpeed,
           accuracy: Number(newAccuracy.toFixed(1)),
-          lastUpdate: new Date().toLocaleTimeString()
+          lastUpdate: new Date().toISOString()
         });
 
         if (now - lastPostTimeRef.current >= 1000) {
@@ -246,12 +206,12 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
             });
         }
       } else {
-        // Stationary: anchor marker at last reliable coordinates (speed = 0)
+        // Stationary: keep marker at last reliable coordinates
         setCoords(c => ({
           ...c,
           speed: 0,
           accuracy: Number(newAccuracy.toFixed(1)),
-          lastUpdate: new Date().toLocaleTimeString()
+          lastUpdate: new Date().toISOString()
         }));
 
         if (now - lastPostTimeRef.current >= HEARTBEAT_INTERVAL_MS) {
@@ -339,6 +299,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
 
   const handleDeviceGps = useCallback(
     (reading: DeviceGpsReading) => {
+      latestDeviceGpsRef.current = reading;
       if (!hasRealDeviceGpsRef.current) {
         hasRealDeviceGpsRef.current = true;
         lastBroadcastPosRef.current = { latitude: reading.latitude, longitude: reading.longitude };
@@ -352,11 +313,11 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
             : `GPS paused — Device GPS ready (±${reading.accuracy}m)`
         );
         setCoords({
-          latitude: Number(reading.latitude.toFixed(5)),
-          longitude: Number(reading.longitude.toFixed(5)),
+          latitude: Number(reading.latitude.toFixed(6)),
+          longitude: Number(reading.longitude.toFixed(6)),
           speed: Math.round(reading.speedKmh),
           accuracy: Number(reading.accuracy.toFixed(1)),
-          lastUpdate: new Date().toLocaleTimeString()
+          lastUpdate: new Date().toISOString()
         });
         return;
       }
@@ -472,8 +433,9 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
                 return;
               }
               const busId = driverDash?.bus?.id || 1;
-              const startLat = coords.latitude;
-              const startLng = coords.longitude;
+              const freshFix = latestDeviceGpsRef.current;
+              const startLat = freshFix ? freshFix.latitude : coords.latitude;
+              const startLng = freshFix ? freshFix.longitude : coords.longitude;
 
               lastBroadcastPosRef.current = { latitude: startLat, longitude: startLng };
               traveledKmRef.current = 0;
@@ -481,9 +443,9 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
               setTrailPoints([{ latitude: startLat, longitude: startLng }]);
               setCoords(prev => ({
                 ...prev,
-                latitude: startLat,
-                longitude: startLng,
-                lastUpdate: new Date().toLocaleTimeString()
+                latitude: Number(startLat.toFixed(6)),
+                longitude: Number(startLng.toFixed(6)),
+                lastUpdate: new Date().toISOString()
               }));
 
               try {

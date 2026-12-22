@@ -93,22 +93,13 @@ class GpsLocationModule(private val reactContext: ReactApplicationContext) :
           runCatching { lm.removeUpdates(prev) }
         }
 
-        // Emit freshest lastKnownLocation immediately if available (within 5 minutes and <= 150m)
-        val candidates = listOfNotNull(
-          runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull(),
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-            runCatching { lm.getLastKnownLocation(LocationManager.FUSED_PROVIDER) }.getOrNull()
-          else null,
-          runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
-        )
-        val freshest = candidates.maxByOrNull { it.time }
-        if (freshest != null &&
-          (System.currentTimeMillis() - freshest.time) < 5 * 60 * 1000L &&
-          (!freshest.hasAccuracy() || freshest.accuracy <= 150f)) {
-          if (freshest.provider == LocationManager.GPS_PROVIDER) {
-            lastGpsFixMs = System.currentTimeMillis()
-          }
-          emitLocation(freshest)
+        // Emit freshest recent GPS_PROVIDER lastKnownLocation (within 30 seconds)
+        val gpsLast = runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
+        if (gpsLast != null &&
+          (System.currentTimeMillis() - gpsLast.time) < 30_000L &&
+          (!gpsLast.hasAccuracy() || gpsLast.accuracy <= 50f)) {
+          lastGpsFixMs = System.currentTimeMillis()
+          emitLocation(gpsLast)
         }
 
         val listener = object : LocationListener {
@@ -116,20 +107,20 @@ class GpsLocationModule(private val reactContext: ReactApplicationContext) :
             val now = System.currentTimeMillis()
             val acc = if (location.hasAccuracy()) location.accuracy else 999f
             if (location.provider == LocationManager.GPS_PROVIDER) {
-              if (acc > 70f) return
+              if (acc > 60f) return
               lastGpsFixMs = now
               emitLocation(location)
               return
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
               location.provider == LocationManager.FUSED_PROVIDER) {
-              if (now - lastGpsFixMs > 4_000L && acc <= 75f) {
+              if (now - lastGpsFixMs > 12_000L && acc <= 40f) {
                 emitLocation(location)
               }
               return
             }
-            // Network provider fallback only when GPS/Fused hasn't fixed yet
-            if (now - lastGpsFixMs > 10_000L && acc <= 90f) {
+            // Network provider fallback only when GPS/Fused hasn't fixed in 15s and accuracy <= 40m
+            if (now - lastGpsFixMs > 15_000L && acc <= 40f) {
               emitLocation(location)
             }
           }
