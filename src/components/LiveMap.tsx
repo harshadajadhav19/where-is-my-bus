@@ -471,12 +471,25 @@ export const LiveMap: React.FC<LiveMapProps> = ({
   const webViewRef = useRef<WebViewHandle | null>(null);
 
   const isTripActive = Boolean(activeTrip && activeTrip.status === 'ACTIVE');
-  const displayStops = stops.length > 0 ? stops : DEFAULT_STOPS;
+  const hasValidLiveCoords = Boolean(
+    isTripActive &&
+      typeof activeTrip?.current_lat === 'number' &&
+      typeof activeTrip?.current_lng === 'number' &&
+      (activeTrip.current_lat !== 0 || activeTrip.current_lng !== 0)
+  );
+  const displayStops = useMemo(
+    () => (stops.length > 0 ? stops : DEFAULT_STOPS),
+    [stops]
+  );
 
-  const initialLat = activeTrip?.current_lat ?? displayStops[0]?.latitude ?? 16.7032;
-  const initialLng = activeTrip?.current_lng ?? displayStops[0]?.longitude ?? 74.2435;
-  const currentLat = activeTrip?.current_lat ?? initialLat;
-  const currentLng = activeTrip?.current_lng ?? initialLng;
+  const initialLat = hasValidLiveCoords
+    ? (activeTrip!.current_lat as number)
+    : displayStops[0]?.latitude ?? 16.7032;
+  const initialLng = hasValidLiveCoords
+    ? (activeTrip!.current_lng as number)
+    : displayStops[0]?.longitude ?? 74.2435;
+  const currentLat = hasValidLiveCoords ? (activeTrip!.current_lat as number) : initialLat;
+  const currentLng = hasValidLiveCoords ? (activeTrip!.current_lng as number) : initialLng;
 
   const stopsSignature = useMemo(
     () => displayStops.map(s => `${s.id}:${s.latitude}:${s.longitude}`).join('|'),
@@ -493,12 +506,12 @@ export const LiveMap: React.FC<LiveMapProps> = ({
   useEffect(() => {
     if (!webViewLoaded || !webViewRef.current) return;
     const payload = JSON.stringify({
-      lat: activeTrip?.current_lat ?? displayStops[0]?.latitude ?? 16.7032,
-      lng: activeTrip?.current_lng ?? displayStops[0]?.longitude ?? 74.2435,
-      speed: activeTrip?.current_speed ?? 0,
-      isActive: isTripActive,
+      lat: hasValidLiveCoords ? activeTrip!.current_lat : initialLat,
+      lng: hasValidLiveCoords ? activeTrip!.current_lng : initialLng,
+      speed: hasValidLiveCoords ? activeTrip?.current_speed ?? 0 : 0,
+      isActive: hasValidLiveCoords,
       traveledKm: traveledKm ?? 0,
-      trail: trailPoints
+      trail: hasValidLiveCoords ? trailPoints : []
     });
     webViewRef.current.injectJavaScript(`window.updateBusPosition && window.updateBusPosition(${payload}); true;`);
   }, [
@@ -506,10 +519,11 @@ export const LiveMap: React.FC<LiveMapProps> = ({
     activeTrip?.current_lat,
     activeTrip?.current_lng,
     activeTrip?.current_speed,
-    isTripActive,
+    hasValidLiveCoords,
+    initialLat,
+    initialLng,
     traveledKm,
-    trailPoints,
-    displayStops
+    trailPoints
   ]);
 
   useEffect(() => {
@@ -738,8 +752,10 @@ export const LiveMap: React.FC<LiveMapProps> = ({
       {showLiveMap && (
         <View style={styles.telemetryBar}>
           <Text style={styles.telemetryText}>
-            {isTripActive
+            {hasValidLiveCoords
               ? `GPS: ${currentLat.toFixed(5)}°N, ${currentLng.toFixed(5)}°E`
+              : isTripActive
+              ? 'GPS: Acquiring live fix...'
               : 'GPS: Waiting for active trip'}
           </Text>
           <Text style={styles.telemetrySub}>
