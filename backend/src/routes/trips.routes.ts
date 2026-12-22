@@ -187,10 +187,11 @@ router.post('/end', authenticate, (req: AuthenticatedRequest, res: Response) => 
       return res.status(404).json({ success: false, message: 'Active trip not found.' });
     }
 
-    if (trip.controller_user_id !== user.id) {
+    const isAssignedDriver = user.role === 'DRIVER' && getUserAssignedBusId(user) === trip.bus_id;
+    if (trip.controller_user_id !== user.id && !isAssignedDriver) {
       return res.status(403).json({
         success: false,
-        message: `Only the active ${trip.controller_role.toLowerCase()} controller who started this trip can end it.`
+        message: 'Only the assigned Driver or the Coordinator who started this trip can end it.'
       });
     }
 
@@ -335,10 +336,11 @@ router.post('/location', authenticate, (req: AuthenticatedRequest, res: Response
       return res.status(404).json({ success: false, message: 'Active trip not found.' });
     }
 
-    if (trip.controller_user_id !== user.id) {
+    const isAssignedDriver = user.role === 'DRIVER' && getUserAssignedBusId(user) === trip.bus_id;
+    if (trip.controller_user_id !== user.id && !isAssignedDriver) {
       return res.status(403).json({
         success: false,
-        message: `Unauthorized: Location updates are locked to the active ${trip.controller_role.toLowerCase()} controller.`
+        message: 'Unauthorized: Location must be shared from the assigned Driver or active Coordinator.'
       });
     }
 

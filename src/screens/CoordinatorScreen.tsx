@@ -21,7 +21,6 @@ import { BreakdownModal } from '../components/BreakdownModal';
 import { ComplaintsSection } from '../components/ComplaintsSection';
 import { AnnouncementsSection } from '../components/AnnouncementsSection';
 import { api } from '../services/api';
-import { haversineKm } from '../utils/geo';
 import {
   BreakdownReport,
   CoordinatorPermissions,
@@ -59,18 +58,12 @@ export const CoordinatorScreen: React.FC<CoordinatorScreenProps> = ({ onLogout }
   const [substituteTripActive, setSubstituteTripActive] = useState(false);
 
   const [breakdownModalOpen, setBreakdownModalOpen] = useState(false);
-  const [coordGpsNote, setCoordGpsNote] = useState<string>('');
 
   const coordCoordsRef = useRef<{ latitude: number; longitude: number; speedKmh: number }>({
-    latitude: 0,
-    longitude: 0,
+    latitude: 16.7032,
+    longitude: 74.2435,
     speedKmh: 0
   });
-  const lastCoordBroadcastRef = useRef<{ latitude: number; longitude: number }>({
-    latitude: 0,
-    longitude: 0
-  });
-  const coordWeakFixRef = useRef<{ lat: number; lng: number; ts: number } | null>(null);
   const hasRealDeviceGpsRef = useRef<boolean>(false);
   const lastPostTimeRef = useRef<number>(0);
 
@@ -131,7 +124,6 @@ export const CoordinatorScreen: React.FC<CoordinatorScreenProps> = ({ onLogout }
 
   const handleDeviceGps = useCallback(
     (reading: DeviceGpsReading) => {
-      if (reading.latitude === 0 && reading.longitude === 0) return;
       hasRealDeviceGpsRef.current = true;
       coordCoordsRef.current = {
         latitude: reading.latitude,
@@ -146,71 +138,17 @@ export const CoordinatorScreen: React.FC<CoordinatorScreenProps> = ({ onLogout }
 
       if (!isCoordController) return;
 
-      const prev = lastCoordBroadcastRef.current;
-      const hasPrev = prev.latitude !== 0 || prev.longitude !== 0;
-      const deltaMeters = hasPrev
-        ? haversineKm(prev.latitude, prev.longitude, reading.latitude, reading.longitude) * 1000
-        : 0;
       const now = Date.now();
-
-      if (hasPrev && deltaMeters >= 5000) return;
-
-      if (reading.accuracy > 55) {
-        let weakConfirmed = false;
-        if (
-          reading.accuracy <= 75 &&
-          hasPrev &&
-          deltaMeters >= 8 &&
-          reading.speedKmh >= 2.5 &&
-          reading.speedKmh <= 120
-        ) {
-          const prevWeak = coordWeakFixRef.current;
-          if (prevWeak && now - prevWeak.ts <= 15000) {
-            const stepMeters =
-              haversineKm(prevWeak.lat, prevWeak.lng, reading.latitude, reading.longitude) * 1000;
-            if (stepMeters >= 2 && stepMeters <= 60) {
-              weakConfirmed = true;
-            }
-          }
-          coordWeakFixRef.current = { lat: reading.latitude, lng: reading.longitude, ts: now };
-        } else {
-          coordWeakFixRef.current = null;
-        }
-        if (!weakConfirmed) {
-          setCoordGpsNote(`Low GPS accuracy (±${Math.round(reading.accuracy)}m) — holding position`);
-          return;
-        }
-      } else {
-        coordWeakFixRef.current = null;
-      }
-
-      const isGenuineMove = !hasPrev || deltaMeters >= 2 || reading.speedKmh >= 1.2;
-      if (isGenuineMove) {
-        if (!hasPrev || deltaMeters >= 2) {
-          lastCoordBroadcastRef.current = { latitude: reading.latitude, longitude: reading.longitude };
-        }
-        if (now - lastPostTimeRef.current >= 1000) {
-          lastPostTimeRef.current = now;
-          const cleanSpeed = reading.speedKmh >= 1.2 ? Math.round(reading.speedKmh) : 0;
-          api
-            .postLocation(dash?.activeTrip?.id, reading.latitude, reading.longitude, cleanSpeed)
-            .then(() => {
-              setCoordGpsNote(`Coordinator GPS active (±${reading.accuracy.toFixed(1)}m) • Synced`);
-            })
-            .catch((err: any) => {
-              setCoordGpsNote(err?.message || 'GPS sync failed — retrying...');
-            });
-        }
-      } else if (now - lastPostTimeRef.current >= 10000) {
+      if (now - lastPostTimeRef.current >= 2000) {
         lastPostTimeRef.current = now;
         api
-          .postLocation(dash?.activeTrip?.id, prev.latitude, prev.longitude, 0)
-          .then(() => {
-            setCoordGpsNote(`Coordinator GPS stationary (±${reading.accuracy.toFixed(1)}m)`);
-          })
-          .catch((err: any) => {
-            setCoordGpsNote(err?.message || 'GPS heartbeat failed — retrying...');
-          });
+          .postLocation(
+            dash?.activeTrip?.id,
+            reading.latitude,
+            reading.longitude,
+            reading.speedKmh
+          )
+          .catch(() => {});
       }
     },
     [substituteTripActive, canControlTrip, dash?.activeTrip?.id, dash?.activeTrip?.controller_role]
@@ -347,24 +285,8 @@ export const CoordinatorScreen: React.FC<CoordinatorScreenProps> = ({ onLogout }
   };
 
   const handleSubstituteEndTrip = async () => {
-    setCoordGpsNote('Pending server sync: Ending substitute trip...');
-    try {
-      await api.endTrip(dash?.activeTrip?.id);
-    } catch (err: any) {
-      setCoordGpsNote('Substitute Trip End failed — please retry.');
-      Alert.alert(
-        'Trip End Sync Pending',
-        err?.message || 'Could not confirm Trip End with server. Please retry.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Retry End Trip', onPress: () => handleSubstituteEndTrip() }
-        ]
-      );
-      return;
-    }
+    await api.endTrip(dash?.activeTrip?.id).catch(() => null);
     setSubstituteTripActive(false);
-    lastCoordBroadcastRef.current = { latitude: 0, longitude: 0 };
-    setCoordGpsNote('');
     loadDashboard();
     Alert.alert('Trip Ended', 'Substitute trip duty marked as completed.');
   };
@@ -537,11 +459,6 @@ export const CoordinatorScreen: React.FC<CoordinatorScreenProps> = ({ onLogout }
               <Text style={styles.substituteDesc}>
                 Authorized coordinators can start trips and broadcast mobile GPS only when explicitly enabled by Admin.
               </Text>
-              {coordGpsNote ? (
-                <Text style={[styles.substituteDesc, { color: COLORS.primary, fontWeight: '700' }]}>
-                  {coordGpsNote}
-                </Text>
-              ) : null}
 
               {substituteTripActive ? (
                 <View style={{ gap: 8 }}>

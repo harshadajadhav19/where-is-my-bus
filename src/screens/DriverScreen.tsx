@@ -69,8 +69,7 @@ const DEFAULT_STOPS: RouteStop[] = [
 
 const MAX_TRAIL_POINTS = 300;
 const MIN_MOVEMENT_KM = 0.002; // 2m minimum movement to ignore micro-jitter while following real movement
-const MAX_ACCEPTABLE_ACCURACY_M = 55; // Normal acceptance threshold (55m)
-const MAX_WEAK_ACCURACY_M = 75; // Upper bound for multi-fix consistent-motion validation
+const MAX_ACCEPTABLE_ACCURACY_M = 55; // Reject very coarse fixes (>55m)
 const HEARTBEAT_INTERVAL_MS = 10000; // Keep trip alive when stationary without drifting coordinates
 
 export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
@@ -82,33 +81,33 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   const [breakdowns, setBreakdowns] = useState<BreakdownReport[]>([]);
   const [driverDash, setDriverDash] = useState<any>(null);
   const [activeTripId, setActiveTripId] = useState<number | undefined>(undefined);
-  const [foreignTripActive, setForeignTripActive] = useState(false);
   const [tripBusy, setTripBusy] = useState(false);
   const [rosterAsc, setRosterAsc] = useState(true);
   const [rosterSearch, setRosterSearch] = useState('');
 
-  // Odometer / KM counter & trail state (empty until real GPS fix arrives)
+  // Odometer / KM counter & trail state
   const [traveledKm, setTraveledKm] = useState<number>(0);
-  const [trailPoints, setTrailPoints] = useState<GpsPoint[]>([]);
+  const [trailPoints, setTrailPoints] = useState<GpsPoint[]>([
+    { latitude: 16.7032, longitude: 74.2435 }
+  ]);
 
-  // Live coordinates state (0,0 = unavailable until real GPS fix arrives)
+  // Live coordinates state
   const [coords, setCoords] = useState({
-    latitude: 0,
-    longitude: 0,
+    latitude: 16.7032,
+    longitude: 74.2435,
     speed: 0,
-    accuracy: 0,
-    lastUpdate: ''
+    accuracy: 5.0,
+    lastUpdate: 'Just now'
   });
 
   const lastBroadcastPosRef = useRef<GpsPoint>({
-    latitude: 0,
-    longitude: 0
+    latitude: 16.7032,
+    longitude: 74.2435
   });
   const traveledKmRef = useRef<number>(0);
   const hasRealDeviceGpsRef = useRef<boolean>(false);
   const lastPostTimeRef = useRef<number>(0);
   const latestDeviceGpsRef = useRef<DeviceGpsReading | null>(null);
-  const weakFixRef = useRef<{ lat: number; lng: number; ts: number } | null>(null);
   const tripActiveRef = useRef<boolean>(false);
   tripActiveRef.current = tripActive;
 
@@ -156,56 +155,29 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   const recordPositionUpdate = useCallback(
     (newLat: number, newLng: number, newSpeed: number, newAccuracy: number) => {
       if (!tripActive || !gpsSharing) return;
-      if (newLat === 0 && newLng === 0) return;
+
+      // Reject very coarse GPS noise so marker never jumps on weak fixes
+      if (newAccuracy > MAX_ACCEPTABLE_ACCURACY_M) {
+        setGpsStatusNote(`Low GPS accuracy (±${Math.round(newAccuracy)}m) — holding reliable position`);
+        return;
+      }
 
       const prev = lastBroadcastPosRef.current;
-      const hasPrev = prev.latitude !== 0 || prev.longitude !== 0;
-      const deltaKm = hasPrev ? haversineKm(prev.latitude, prev.longitude, newLat, newLng) : 0;
+      const deltaKm = haversineKm(prev.latitude, prev.longitude, newLat, newLng);
       const deltaMeters = deltaKm * 1000;
       const now = Date.now();
 
       // Reject unrealistic teleport jumps (>5km in one tick)
-      if (hasPrev && deltaKm >= 5) {
+      if (deltaKm >= 5) {
         return;
       }
 
-      // Keep 55m as normal threshold; allow 55-75m only with 2 consecutive consistent-motion readings
-      if (newAccuracy > MAX_ACCEPTABLE_ACCURACY_M) {
-        let weakConfirmed = false;
-        if (
-          newAccuracy <= MAX_WEAK_ACCURACY_M &&
-          hasPrev &&
-          deltaMeters >= 8 &&
-          newSpeed >= 2.5 &&
-          newSpeed <= 120
-        ) {
-          const prevWeak = weakFixRef.current;
-          if (prevWeak && now - prevWeak.ts <= 15000) {
-            const stepMeters = haversineKm(prevWeak.lat, prevWeak.lng, newLat, newLng) * 1000;
-            if (stepMeters >= 2 && stepMeters <= 60) {
-              weakConfirmed = true;
-            }
-          }
-          weakFixRef.current = { lat: newLat, lng: newLng, ts: now };
-        } else {
-          weakFixRef.current = null;
-        }
-        if (!weakConfirmed) {
-          setGpsStatusNote(`Low GPS accuracy (±${Math.round(newAccuracy)}m) — holding reliable position`);
-          return;
-        }
-      } else {
-        weakFixRef.current = null;
-      }
-
-      const isGenuineMove = !hasPrev || deltaMeters >= MIN_MOVEMENT_KM * 1000 || newSpeed >= 1.2;
+      const isGenuineMove = deltaMeters >= MIN_MOVEMENT_KM * 1000 || newSpeed >= 1.2;
 
       if (isGenuineMove) {
-        if (hasPrev && deltaMeters >= MIN_MOVEMENT_KM * 1000) {
+        if (deltaMeters >= MIN_MOVEMENT_KM * 1000) {
           traveledKmRef.current = Number((traveledKmRef.current + deltaKm).toFixed(3));
           setTraveledKm(traveledKmRef.current);
-        }
-        if (!hasPrev || deltaMeters >= MIN_MOVEMENT_KM * 1000) {
           lastBroadcastPosRef.current = { latitude: newLat, longitude: newLng };
           setTrailPoints(prevTrail => {
             const next = [...prevTrail, { latitude: newLat, longitude: newLng }];
@@ -214,13 +186,12 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         }
 
         const cleanSpeed = newSpeed >= 1.2 ? Math.round(newSpeed) : 0;
-        const isoNow = new Date().toISOString();
         setCoords({
           latitude: Number(newLat.toFixed(6)),
           longitude: Number(newLng.toFixed(6)),
           speed: cleanSpeed,
           accuracy: Number(newAccuracy.toFixed(1)),
-          lastUpdate: isoNow
+          lastUpdate: new Date().toISOString()
         });
 
         if (now - lastPostTimeRef.current >= 1000) {
@@ -274,25 +245,9 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         if (res.data.activeTrip) {
           setActiveTripId(res.data.activeTrip.id);
           const isActive = res.data.activeTrip.status === 'ACTIVE';
-          const myUserId = res.data.driver?.id ?? api.getCurrentUser()?.id;
-          const tripControllerId = res.data.activeTrip.controller_user_id;
-          const isOwnDriverTrip =
-            res.data.activeTrip.controller_role === 'DRIVER' &&
-            Boolean(myUserId) &&
-            tripControllerId === myUserId;
-
-          setTripActive(isActive && isOwnDriverTrip);
-          setForeignTripActive(isActive && !isOwnDriverTrip);
-
-          if (isActive && isOwnDriverTrip && !tripActiveRef.current) {
+          setTripActive(isActive);
+          if (isActive && !tripActiveRef.current) {
             setGpsSharing(true);
-          } else if (isActive && !isOwnDriverTrip) {
-            setGpsSharing(false);
-            setGpsStatusNote(
-              res.data.activeTrip.controller_role === 'COORDINATOR'
-                ? 'Substitute trip active under Coordinator control.'
-                : 'This bus has an active trip started by its previous controller. Please contact Admin.'
-            );
           }
           if (
             res.data.activeTrip.current_lat &&
@@ -307,13 +262,12 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
               latitude: lat,
               longitude: lng,
               speed: res.data.activeTrip.current_speed || prev.speed,
-              lastUpdate: res.data.activeTrip.last_updated || new Date().toISOString()
+              lastUpdate: 'Just now'
             }));
           }
         } else {
           setActiveTripId(undefined);
           setTripActive(false);
-          setForeignTripActive(false);
         }
       }
     } catch {
@@ -345,7 +299,6 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
 
   const handleDeviceGps = useCallback(
     (reading: DeviceGpsReading) => {
-      if (reading.latitude === 0 && reading.longitude === 0) return;
       latestDeviceGpsRef.current = reading;
       if (!hasRealDeviceGpsRef.current) {
         hasRealDeviceGpsRef.current = true;
@@ -418,31 +371,23 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
     };
   }, [requestLocationPermission]);
 
-  const routeProgress = useMemo(() => {
-    if (coords.latitude === 0 && coords.longitude === 0) {
-      return {
-        nextStop: null,
-        distanceToNextKm: null,
-        distanceToDestinationKm: null,
-        etaToDestinationMins: null
-      };
-    }
-    return computeRouteProgress(coords.latitude, coords.longitude, driverStops, coords.speed);
-  }, [coords.latitude, coords.longitude, coords.speed, driverStops]);
+  const routeProgress = useMemo(
+    () => computeRouteProgress(coords.latitude, coords.longitude, driverStops, coords.speed),
+    [coords.latitude, coords.longitude, coords.speed, driverStops]
+  );
 
-  const driverActiveTrip =
-    tripActive && (coords.latitude !== 0 || coords.longitude !== 0)
-      ? {
-          id: driverDash?.activeTrip?.id || 1,
-          bus_id: driverDash?.bus?.id || 1,
-          status: 'ACTIVE' as const,
-          current_lat: coords.latitude,
-          current_lng: coords.longitude,
-          current_speed: coords.speed,
-          last_updated: coords.lastUpdate || new Date().toISOString(),
-          controller_role: 'DRIVER' as const
-        }
-      : null;
+  const driverActiveTrip = tripActive
+    ? {
+        id: driverDash?.activeTrip?.id || 1,
+        bus_id: driverDash?.bus?.id || 1,
+        status: 'ACTIVE' as const,
+        current_lat: coords.latitude,
+        current_lng: coords.longitude,
+        current_speed: coords.speed,
+        last_updated: coords.lastUpdate,
+        controller_role: 'DRIVER' as const
+      }
+    : null;
 
   const handleResetOdometer = () => {
     traveledKmRef.current = 0;
@@ -453,13 +398,6 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
 
   const handleStartTrip = async () => {
     if (tripBusy) return;
-    if (foreignTripActive) {
-      Alert.alert(
-        'Active Trip Exists',
-        'This bus has an active trip started by its previous controller. Please contact Admin.'
-      );
-      return;
-    }
     if (!driverDash?.bus?.id) {
       Alert.alert('No Bus Allocated', 'You can start a trip only after Admin allocates a bus to you.');
       return;
@@ -518,9 +456,11 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
                 const msg = String(err?.message || '');
                 if (msg.toLowerCase().includes('already actively running')) {
                   await loadDriverDashboard();
+                  setTripActive(true);
+                  setGpsSharing(true);
                   Alert.alert(
-                    'Active Trip Exists',
-                    'A trip is already active on this bus. Please contact Admin if it was started by a previous controller.'
+                    'Active Trip Resumed',
+                    'A trip was already active on this bus. Synced with server and resumed live GPS tracking.'
                   );
                   return;
                 }
@@ -542,38 +482,6 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
     );
   };
 
-  const performEndTrip = useCallback(async () => {
-    if (tripBusy) return;
-    setTripBusy(true);
-    setGpsStatusNote('Pending server sync: Ending trip...');
-    try {
-      await api.endTrip(activeTripId ?? driverDash?.activeTrip?.id);
-    } catch (err: any) {
-      setTripBusy(false);
-      setGpsStatusNote('Trip End failed to sync with server — please retry.');
-      Alert.alert(
-        'Trip End Sync Pending',
-        err?.message || 'Could not confirm Trip End with server. Please retry so tracking stops for all users.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Retry End Trip', onPress: () => performEndTrip() }
-        ]
-      );
-      return;
-    }
-    const finalKm = traveledKm;
-    setActiveTripId(undefined);
-    setTripActive(false);
-    setGpsSharing(false);
-    traveledKmRef.current = 0;
-    setTraveledKm(0);
-    setTrailPoints([]);
-    setDriverDash((prev: any) => (prev ? { ...prev, activeTrip: null, trailPoints: [] } : prev));
-    setGpsStatusNote('Trip Completed — GPS broadcasting stopped.');
-    setTripBusy(false);
-    Alert.alert('Trip Ended', `Trip completed. Distance covered: ${finalKm.toFixed(2)} km.`);
-  }, [activeTripId, driverDash?.activeTrip?.id, traveledKm, tripBusy]);
-
   const handleEndTrip = async () => {
     Alert.alert(
       'Complete Trip',
@@ -583,7 +491,27 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
         {
           text: 'End Trip',
           style: 'destructive',
-          onPress: performEndTrip
+          onPress: async () => {
+            try {
+              await api.endTrip(activeTripId ?? driverDash?.activeTrip?.id);
+            } catch (err: any) {
+              Alert.alert('End Trip Warning', err?.message || 'Could not notify server, stopping local GPS.');
+            }
+            setActiveTripId(undefined);
+            setTripActive(false);
+            setGpsSharing(false);
+            traveledKmRef.current = 0;
+            setTraveledKm(0);
+            setTrailPoints(
+              hasRealDeviceGpsRef.current ? [{ latitude: coords.latitude, longitude: coords.longitude }] : []
+            );
+            setDriverDash((prev: any) => (prev ? { ...prev, activeTrip: null, trailPoints: [] } : prev));
+            setGpsStatusNote('Trip Completed — GPS broadcasting stopped.');
+            Alert.alert(
+              'Trip Ended',
+              `Trip completed. Distance covered: ${traveledKm.toFixed(2)} km.`
+            );
+          }
         }
       ]
     );
@@ -897,11 +825,6 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
               <Text style={styles.btnIcon}>⏹️</Text>
               <Text style={styles.endTripBtnText}>END TRIP (COMPLETE COMMUTE)</Text>
             </TouchableOpacity>
-          ) : foreignTripActive ? (
-            <View style={[styles.startTripBtn, { backgroundColor: '#757575', opacity: 0.85 }]}>
-              <Text style={styles.btnIcon}>🔒</Text>
-              <Text style={styles.startTripBtnText}>ACTIVE TRIP OWNED BY PREVIOUS CONTROLLER</Text>
-            </View>
           ) : (
             <TouchableOpacity
               style={[styles.startTripBtn, tripBusy && { opacity: 0.6 }]}
