@@ -43,10 +43,7 @@ type PickedPhoto = { uri: string; name?: string; type?: string; fileSize?: numbe
 const REGISTERABLE_ROLES: { role: UserRole; label: string }[] = [
   { role: 'STUDENT', label: 'Student' },
   { role: 'STAFF', label: 'Staff' },
-  { role: 'PARENT', label: 'Parent' },
-  { role: 'DRIVER', label: 'Driver' },
-  { role: 'COORDINATOR', label: 'Coordinator' },
-  { role: 'ADMIN', label: 'Admin' }
+  { role: 'PARENT', label: 'Parent' }
 ];
 
 export const RegisterScreen: React.FC<RegisterScreenProps> = ({
