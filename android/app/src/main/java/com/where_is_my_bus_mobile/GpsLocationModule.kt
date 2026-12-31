@@ -107,20 +107,20 @@ class GpsLocationModule(private val reactContext: ReactApplicationContext) :
             val now = System.currentTimeMillis()
             val acc = if (location.hasAccuracy()) location.accuracy else 999f
             if (location.provider == LocationManager.GPS_PROVIDER) {
-              if (acc > 60f) return
+              if (acc > 80f) return
               lastGpsFixMs = now
               emitLocation(location)
               return
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
               location.provider == LocationManager.FUSED_PROVIDER) {
-              if (now - lastGpsFixMs > 12_000L && acc <= 40f) {
+              if (now - lastGpsFixMs > 5_000L && acc <= 100f) {
                 emitLocation(location)
               }
               return
             }
-            // Network provider fallback only when GPS/Fused hasn't fixed in 15s and accuracy <= 40m
-            if (now - lastGpsFixMs > 15_000L && acc <= 40f) {
+            // Network provider fallback only when GPS/Fused hasn't fixed in 8s and accuracy <= 100m
+            if (now - lastGpsFixMs > 8_000L && acc <= 100f) {
               emitLocation(location)
             }
           }

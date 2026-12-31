@@ -106,6 +106,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
   });
   const traveledKmRef = useRef<number>(0);
   const hasRealDeviceGpsRef = useRef<boolean>(false);
+  const [hasRealDeviceGps, setHasRealDeviceGps] = useState(false);
   const lastPostTimeRef = useRef<number>(0);
   const latestDeviceGpsRef = useRef<DeviceGpsReading | null>(null);
   const tripActiveRef = useRef<boolean>(false);
@@ -167,17 +168,15 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
       const deltaMeters = deltaKm * 1000;
       const now = Date.now();
 
-      // Reject unrealistic teleport jumps (>5km in one tick)
-      if (deltaKm >= 5) {
-        return;
-      }
-
       const isGenuineMove = deltaMeters >= MIN_MOVEMENT_KM * 1000 || newSpeed >= 1.2;
 
       if (isGenuineMove) {
         if (deltaMeters >= MIN_MOVEMENT_KM * 1000) {
-          traveledKmRef.current = Number((traveledKmRef.current + deltaKm).toFixed(3));
-          setTraveledKm(traveledKmRef.current);
+          // Only accumulate odometer for realistic per-tick movement (<5km); large jumps just snap marker to real GPS
+          if (deltaKm < 5) {
+            traveledKmRef.current = Number((traveledKmRef.current + deltaKm).toFixed(3));
+            setTraveledKm(traveledKmRef.current);
+          }
           lastBroadcastPosRef.current = { latitude: newLat, longitude: newLng };
           setTrailPoints(prevTrail => {
             const next = [...prevTrail, { latitude: newLat, longitude: newLng }];
@@ -206,18 +205,20 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
             });
         }
       } else {
-        // Stationary: keep marker at last reliable coordinates
-        setCoords(c => ({
-          ...c,
+        // Stationary: update coordinates to latest real GPS fix without inflating odometer
+        lastBroadcastPosRef.current = { latitude: newLat, longitude: newLng };
+        setCoords({
+          latitude: Number(newLat.toFixed(6)),
+          longitude: Number(newLng.toFixed(6)),
           speed: 0,
           accuracy: Number(newAccuracy.toFixed(1)),
           lastUpdate: new Date().toISOString()
-        }));
+        });
 
         if (now - lastPostTimeRef.current >= HEARTBEAT_INTERVAL_MS) {
           lastPostTimeRef.current = now;
           api
-            .postLocation(activeTripId, prev.latitude, prev.longitude, 0, traveledKmRef.current)
+            .postLocation(activeTripId, newLat, newLng, 0, traveledKmRef.current)
             .then(() => {
               setGpsStatusNote(`Stationary • Holding reliable GPS (±${newAccuracy.toFixed(1)}m)`);
             })
@@ -302,8 +303,16 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
       latestDeviceGpsRef.current = reading;
       if (!hasRealDeviceGpsRef.current) {
         hasRealDeviceGpsRef.current = true;
+        setHasRealDeviceGps(true);
         lastBroadcastPosRef.current = { latitude: reading.latitude, longitude: reading.longitude };
         setTrailPoints([{ latitude: reading.latitude, longitude: reading.longitude }]);
+        setCoords({
+          latitude: Number(reading.latitude.toFixed(6)),
+          longitude: Number(reading.longitude.toFixed(6)),
+          speed: Math.round(reading.speedKmh),
+          accuracy: Number(reading.accuracy.toFixed(1)),
+          lastUpdate: new Date().toISOString()
+        });
       }
 
       if (!tripActive || !gpsSharing) {
@@ -796,6 +805,7 @@ export const DriverScreen: React.FC<DriverScreenProps> = ({ onLogout }) => {
           routeName={driverDash?.route?.route_name || 'Route 1: Kolhapur CBS to SGI Campus'}
           stops={driverStops}
           activeTrip={driverActiveTrip}
+          previewPosition={hasRealDeviceGps ? { latitude: coords.latitude, longitude: coords.longitude } : null}
           etaMinutes={routeProgress.etaToDestinationMins}
           distanceKm={routeProgress.distanceToDestinationKm}
           traveledKm={traveledKm}

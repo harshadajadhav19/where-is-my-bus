@@ -29,6 +29,7 @@ interface LiveMapProps {
   routeName?: string;
   stops?: RouteStop[];
   activeTrip?: ActiveTrip | null;
+  previewPosition?: GpsPoint | null;
   userPickupPoint?: string;
   userDropPoint?: string;
   etaMinutes?: number | null;
@@ -453,6 +454,7 @@ export const LiveMap: React.FC<LiveMapProps> = ({
   routeName = 'Route 1: Kolhapur CBS to SGI Campus',
   stops = [],
   activeTrip,
+  previewPosition = null,
   userPickupPoint,
   userDropPoint,
   etaMinutes,
@@ -473,10 +475,10 @@ export const LiveMap: React.FC<LiveMapProps> = ({
   const isTripActive = Boolean(activeTrip && activeTrip.status === 'ACTIVE');
   const displayStops = stops.length > 0 ? stops : DEFAULT_STOPS;
 
-  const initialLat = activeTrip?.current_lat ?? displayStops[0]?.latitude ?? 16.7032;
-  const initialLng = activeTrip?.current_lng ?? displayStops[0]?.longitude ?? 74.2435;
-  const currentLat = activeTrip?.current_lat ?? initialLat;
-  const currentLng = activeTrip?.current_lng ?? initialLng;
+  const initialLat = activeTrip?.current_lat ?? previewPosition?.latitude ?? displayStops[0]?.latitude ?? 16.7032;
+  const initialLng = activeTrip?.current_lng ?? previewPosition?.longitude ?? displayStops[0]?.longitude ?? 74.2435;
+  const currentLat = activeTrip?.current_lat ?? previewPosition?.latitude ?? initialLat;
+  const currentLng = activeTrip?.current_lng ?? previewPosition?.longitude ?? initialLng;
 
   const stopsSignature = useMemo(
     () => displayStops.map(s => `${s.id}:${s.latitude}:${s.longitude}`).join('|'),
@@ -493,10 +495,10 @@ export const LiveMap: React.FC<LiveMapProps> = ({
   useEffect(() => {
     if (!webViewLoaded || !webViewRef.current) return;
     const payload = JSON.stringify({
-      lat: activeTrip?.current_lat ?? displayStops[0]?.latitude ?? 16.7032,
-      lng: activeTrip?.current_lng ?? displayStops[0]?.longitude ?? 74.2435,
+      lat: activeTrip?.current_lat ?? previewPosition?.latitude ?? displayStops[0]?.latitude ?? 16.7032,
+      lng: activeTrip?.current_lng ?? previewPosition?.longitude ?? displayStops[0]?.longitude ?? 74.2435,
       speed: activeTrip?.current_speed ?? 0,
-      isActive: isTripActive,
+      isActive: isTripActive || Boolean(previewPosition),
       traveledKm: traveledKm ?? 0,
       trail: trailPoints
     });
@@ -506,6 +508,8 @@ export const LiveMap: React.FC<LiveMapProps> = ({
     activeTrip?.current_lat,
     activeTrip?.current_lng,
     activeTrip?.current_speed,
+    previewPosition?.latitude,
+    previewPosition?.longitude,
     isTripActive,
     traveledKm,
     trailPoints,
@@ -740,6 +744,8 @@ export const LiveMap: React.FC<LiveMapProps> = ({
           <Text style={styles.telemetryText}>
             {isTripActive
               ? `GPS: ${currentLat.toFixed(5)}°N, ${currentLng.toFixed(5)}°E`
+              : previewPosition
+              ? `GPS: ${previewPosition.latitude.toFixed(5)}°N, ${previewPosition.longitude.toFixed(5)}°E`
               : 'GPS: Waiting for active trip'}
           </Text>
           <Text style={styles.telemetrySub}>
